@@ -135,7 +135,8 @@ def _pct(x) -> str:
 
 def make_plan(spec: BenchmarkSpec, *, hw: dict, calibration: dict, hours: float, budget_usd: float,
               gpus: list[int] | None = None, past_costs: list[float] | None = None,
-              analyze_s: float = 0.0, past_seconds: list[float] | None = None) -> dict[str, Any]:
+              analyze_s: float = 0.0, past_seconds: list[float] | None = None,
+              goal: str = "", constraints: list[str] | None = None, target: float | None = None) -> dict[str, Any]:
     mode_name = next((m for m in calibration["modes"]), spec.default_mode)
     cal = calibration["modes"][mode_name]
     eval_s = float(cal["duration_mean_s"] or 0.0)
@@ -163,6 +164,7 @@ def make_plan(spec: BenchmarkSpec, *, hw: dict, calibration: dict, hours: float,
     resources = {
         "schema_version": SCHEMA_VERSION,
         "benchmark": str(spec.bench_dir),
+        "goal": {"text": goal or spec.description.strip(), "constraints": list(constraints or []), "target": target},
         "budget": {"usd": budget_usd, "wall_hours": hours},
         "models": dict(rc.models),
         "slots": slots,
@@ -188,6 +190,12 @@ def make_plan(spec: BenchmarkSpec, *, hw: dict, calibration: dict, hours: float,
         f"- mode `{mode_name}`: {cal['status']}, {spec.score.key} {_g(cal.get('score_mean'))} ± {_g(cal.get('score_std'))} "
         f"(relative noise {_pct(cal.get('score_rel_std'))}), {eval_s:.1f} s per eval",
         f"- analyze tools: {analyze_s:.1f} s per analysis" if spec.analyze else "- analyze tools: none", "",
+        "## Goal", f"- {goal or spec.description.strip() or '(none given)'}"]
+    md += [f"- constraint: {c}" for c in (constraints or [])]
+    if target is not None:
+        md.append(f"- target: {spec.score.key} {'>=' if spec.score.direction == 'maximize' else '<='} {target:g} "
+                  f"(baseline {_g(cal.get('score_mean'))}); the run stops when it is reached")
+    md += ["",
         "## Plan",
         f"- eval slot(s): {', '.join(s['name'] for s in slots)}; repeats per candidate: {repeats}",
         f"- one iteration ≈ {est.iteration_s / 60:.1f} min and ≈ ${est.iteration_usd:.2f} "
@@ -230,6 +238,14 @@ def slots_from(data: dict) -> list[Slot]:
 
 
 def apply_to_config(data: dict, cfg: RunConfig) -> RunConfig:
+    g = data.get("goal") or {}
+    if g:
+        if not isinstance(g, dict):
+            raise SpecError("resources.yaml: goal must be a mapping {text, constraints, target}")
+        cfg.goal = str(g.get("text") or cfg.goal)
+        cfg.constraints = [str(c) for c in (g.get("constraints") or cfg.constraints)]
+        if g.get("target") is not None:
+            cfg.target = float(g["target"])
     b = data.get("budget") or {}
     if "usd" in b:
         cfg.budget_usd = float(b["usd"])

@@ -41,9 +41,19 @@ See `benchmarks/README.md` for KernelBench (GPU), AlgoTune (CPU) and karpathy/au
 each has a generator that turns the upstream checkout into `benchmark.yaml` directories, plus notes on
 hardware fit and integrity.
 
-## 5. Your own benchmark
+## 5. Your own project and goal
 
-A directory with `benchmark.yaml` and `repo/`:
+The fastest way: `/marble new "<goal>" <repo>` in Claude Code (see the README). By hand:
+```bash
+marble bench init <repo> --out benchmarks/<name> --goal "<goal>" --eval-cmd "<command that prints the metric>" \
+  --score-regex '<metric>: ([-+0-9.eE]+)' --score-key <metric> --direction minimize|maximize \
+  --editable '<what may change>' --protected '<eval script, tests, data>'
+```
+`bench init` snapshots the repo (git: tracked + untracked, non-ignored files) as the pristine baseline. The
+eval command runs from the snapshot's root; make it exit non-zero when the result is wrong. Then
+`marble bench calibrate`, and `marble run plan … --goal "<goal>" [--constraint …] [--target <value>]`.
+
+Or write `benchmark.yaml` yourself — a directory with `benchmark.yaml` and `repo/`:
 ```yaml
 schema_version: 1
 name: my-bench
@@ -57,6 +67,8 @@ score: {file: "{out}/score.json", key: speedup, direction: maximize}
 correctness: {key: correct, equals: true}
 noise: {repeats: 3, min_rel_improvement: 0.03}
 ```
-The evaluator writes `score.json` (`{"speedup": …, "correct": true}`). Check it with
+The evaluator writes `score.json` (`{"speedup": …, "correct": true}`), or use
+`score: {key: <metric>, direction: …, regex: '<metric>: ([-+0-9.eE]+)'}` to read the metric from its output.
+Check it with
 `marble bench validate`, measure noise with `marble bench calibrate`, try a candidate with
 `marble bench eval --candidate <dir>`.

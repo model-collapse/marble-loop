@@ -51,7 +51,29 @@ claude --version                 # Claude Code CLI with model access (Anthropic 
 Claude Code plugin (skill `/marble`, MCP server, hooks): `/plugin install marble --marketplace model-collapse/marble-loop`,
 or from a checkout: `claude --plugin-dir plugins/marble`.
 
-## Quick start
+## Quick start: from a goal
+
+In Claude Code with the plugin:
+```
+/marble new "Make wordfreq.top_words at least 10x faster without changing its results" path/to/repo
+```
+Claude reads the repo, proposes the experiment contract (metric and how to measure it, what may change, what
+is protected, how a broken result is rejected, constraints, target), asks you to confirm it, creates the
+benchmark with `marble bench init`, calibrates it, plans resources with you, and starts a supervised run that
+stops when the target is reached or the budget runs out.
+
+Without Claude Code, the same steps by hand:
+```bash
+marble bench init path/to/repo --out benchmarks/mine --goal "Make top_words 10x faster" \
+  --eval-cmd "python3 eval/measure.py" --score-regex 'elapsed_ms: ([0-9.]+)' --score-key elapsed_ms \
+  --direction minimize --editable wordfreq.py --protected 'eval/**' --protected 'data/**'
+marble bench calibrate benchmarks/mine --repeats 2
+marble run plan benchmarks/mine --out runs/mine-plan --budget-usd 3 --hours 1 \
+  --goal "Make top_words 10x faster" --constraint "standard library only" --target 300
+marble run start benchmarks/mine --resources runs/mine-plan/resources.yaml --out runs/mine --supervise
+```
+
+## Quick start: an existing benchmark
 
 ```bash
 marble bench validate benchmarks/toy/pairwise

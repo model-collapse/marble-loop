@@ -8,7 +8,7 @@ solutions with Claude Code worker agents and reports what it found and why.
 
 | Component | What it does |
 |---|---|
-| `/marble` skill | `plan` (probe hardware, calibrate, propose `resources.yaml`, confirm with you) · `start` (supervised, detached) · `status` · `inspect` · `steer` · `stop` · `report` |
+| `/marble` skill | `new "<goal>" [repo]` (turn a goal into a confirmed experiment contract and benchmark) · `plan` (probe hardware, calibrate, propose `resources.yaml`, confirm with you) · `start` (supervised, detached) · `status` · `inspect` · `steer` · `stop` · `report` |
 | `marble` MCP server | read run state from any session: runs, tree, nodes, diffs, lessons, incidents, reports, logs; `marble_control` to stop/pause/resume or pin a note for the planner |
 | SessionStart hook | a short summary of your MARBLE runs at the start of each session |
 | PreToolUse hook | blocks edits to run state, and to a benchmark's baseline/evaluator while a run on it is live |
@@ -33,6 +33,7 @@ For local development (from a checkout of the repository):
 ## Quick start
 
 ```
+/marble new "Make my parser 5x faster without changing its output" path/to/repo
 /marble plan benchmarks/toy/pairwise
 /marble start benchmarks/toy/pairwise
 /marble status

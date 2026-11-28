@@ -1,6 +1,6 @@
 ---
 name: marble
-description: Run, monitor and steer MARBLE automated-research runs on white-box benchmarks (KernelBench GPU kernels, AlgoTune solver speed-ups, autoresearch training, or any benchmark.yaml). Use when the user says "/marble", "optimize this benchmark automatically", "start an autoresearch / MARBLE run", "plan resources for a run", "how is the run going", "what has MARBLE found", "stop/pause the run", "steer the run", or "show the MARBLE report".
+description: Pursue a research goal on a codebase with MARBLE (unattended, budgeted analyze-plan-implement-evaluate loop), or run, monitor and steer MARBLE runs on white-box benchmarks (KernelBench, AlgoTune, autoresearch, any benchmark.yaml). Use when the user says "/marble", "/marble new <goal>", "I want to make X faster / reduce Y / improve Z automatically", "optimize this benchmark automatically", "start an autoresearch / MARBLE run", "plan resources for a run", "how is the run going", "what has MARBLE found", "stop/pause the run", "steer the run", or "show the MARBLE report".
 ---
 
 # MARBLE: Monitored Analyze-Refine Budgeted Loop Engine
@@ -15,15 +15,57 @@ You operate it through the `marble` CLI (Bash) and the `marble` MCP tools (`marb
 `marble_report`, `marble_log`, `marble_control`). If `marble` is not on PATH, tell the user to install it
 (`pip install marble-loop`, or `pip install -e .` in a checkout) and stop.
 
-Arguments: `/marble <subcommand> [...]`. Subcommands: `plan`, `start`, `status`, `inspect`, `steer`,
-`stop`, `report`. Without a subcommand, infer it from the request (ask if unclear).
+Arguments: `/marble <subcommand> [...]`. Subcommands: `new`, `plan`, `start`, `status`, `inspect`, `steer`,
+`stop`, `report`. Without a subcommand, infer it from the request (ask if unclear). A request that states a
+goal ("make my parser 5x faster", "get val loss below 1.2") and has no benchmark yet is `new`.
+
+## new "<goal>" [repo] — start from a research goal
+
+Turn the user's goal into an experiment contract, get it confirmed, then plan and start. `repo` defaults to
+the current project.
+
+1. **Understand the goal and the repo.** Read the README, entry points, tests, existing benchmark/eval
+   scripts. Work out: what number expresses the goal, how to measure it reproducibly in minutes, which code
+   the improvement may touch, and what must stay fixed.
+2. **Draft the contract** and show it as a short table:
+   - **metric**: name, direction (maximize/minimize), how it is printed or written;
+   - **eval command**: run from the repo root, preferably an existing script (add a small wrapper
+     *outside* the editable files if none exists, e.g. `eval/measure.py` that prints `metric: <value>`);
+     typical runtime; optional slower `--full-cmd` for confirming new bests;
+   - **editable**: the files/globs the agents may change (as narrow as the goal allows);
+   - **protected**: the eval script/wrapper, tests, fixed inputs/data, anything that defines the metric;
+   - **correctness**: how a broken or cheating result is rejected (tests or output checks inside the eval
+     command so it exits non-zero, or a JSON `correct` field with `--score-file`/`--correctness-key`);
+   - **constraints** (e.g. "no new dependencies", "keep the public API") and an optional **target**.
+3. **Ask the user to confirm** (AskUserQuestion), especially the editable/protected split and the metric:
+   these decide what the agents can change and what "better" means. Adjust until they say yes. Never
+   proceed on an unconfirmed contract.
+4. **Create the benchmark** (snapshots the repo as the pristine baseline):
+   ```
+   marble bench init <repo> --out benchmarks/<name> --goal "<goal>" \
+     --eval-cmd "<cmd>" [--full-cmd "<cmd>"] --score-regex '<metric>: ([-+0-9.eE]+)' --score-key <metric> \
+     --direction <minimize|maximize> --editable '<glob>' [...] --protected '<glob>' [...] \
+     [--gpu 1] [--timeout <s>] [--repeats 3] [--min-rel-improvement 0.02]
+   ```
+   (`--score-file '{out}/score.json'` instead of `--score-regex` if the command writes JSON.)
+5. **Check it measures what it should**: `marble bench calibrate benchmarks/<name> --repeats 2`. It must be
+   `ok` with low noise. If it fails or the noise is large, fix the eval command (not the user's code) and
+   re-run `bench init --force`. Show the user the baseline value and the noise.
+6. Continue with **plan**, passing the goal: `marble run plan benchmarks/<name> ... --goal "<goal>"
+   [--constraint "<c>"]... [--target <value>]`, then **start**.
+
+Limits to tell the user about when relevant: the metric must be computable automatically and fairly quickly
+(minutes, not days); MARBLE optimizes that one number under the constraints, it does not decide what to
+measure on its own.
 
 ## plan <benchmark> — always do this before a new run
 
 1. Check the benchmark: `marble bench validate <benchmark>`. Fix nothing yourself in protected files;
    report problems to the user.
 2. Make the plan:
-   `marble run plan <benchmark> --out runs/<name>-plan --hours <H> --budget-usd <B> [--gpus 0,1|none]`
+   `marble run plan <benchmark> --out runs/<name>-plan --hours <H> --budget-usd <B> [--gpus 0,1|none]
+   [--goal "<goal>"] [--constraint "<c>"]... [--target <value>]` (the goal, constraints and target go into
+   `resources.yaml` and are shown to every agent; the run stops when the target is reached)
    Default to `--hours 2 --budget-usd 20` if the user gave no limits, and say so.
 3. Show the user the key lines of `runs/<name>-plan/resource_plan.md`: hardware, baseline score and noise,
    time and $ per iteration, expected iterations, which GPUs/CPUs are used, notes.
@@ -32,7 +74,7 @@ Arguments: `/marble <subcommand> [...]`. Subcommands: `plan`, `start`, `status`,
    slots, models, `run:` settings). Show the diff and get an explicit OK. This is the only human step;
    never start a run without a confirmed `resources.yaml` with a $ budget.
 
-`resources.yaml` fields: `budget: {usd, wall_hours}`, `models: {planner, analyst, implementer, debugger,
+`resources.yaml` fields: `goal: {text, constraints, target}`, `budget: {usd, wall_hours}`, `models: {planner, analyst, implementer, debugger,
 reflector, inspector}`, `slots: [{name, launcher: local, gpus: [..], cpus, cpu_ids}]`, `run: {max_iterations,
 repeats, max_no_improve, search, lesson_test_every, inspector, ...}`. Only `launcher: local` exists in v1.
 

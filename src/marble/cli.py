@@ -36,6 +36,29 @@ def _print(obj, as_json: bool) -> None:
         print(json.dumps(obj, indent=2, default=str))
 
 
+def cmd_bench_init(args) -> int:
+    from .scaffold import scaffold
+
+    env = {}
+    for kv in args.env:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            raise SpecError(f"--env expects KEY=VALUE, got {kv!r}")
+        env[k] = v
+    out, warnings = scaffold(
+        Path(args.repo), Path(args.out), goal=args.goal, eval_cmd=args.eval_cmd, full_cmd=args.full_cmd,
+        direction=args.direction, editable=args.editable, protected=args.protected, score_regex=args.score_regex,
+        score_file=args.score_file, score_key=args.score_key, name=args.name, timeout=args.timeout,
+        full_timeout=args.full_timeout, repeats=args.repeats, min_rel_improvement=args.min_rel_improvement,
+        gpu=args.gpu, cpu=args.cpu, correctness_key=args.correctness_key, env=env or None,
+        max_mb=args.max_mb, force=args.force)
+    print(f"✓ created {out / 'benchmark.yaml'}")
+    for w in warnings:
+        print(f"  ! {w}")
+    print(f"next: marble bench calibrate {out} --repeats 2   (checks the command runs and measures noise)")
+    return 0
+
+
 def cmd_validate(args) -> int:
     spec = load_spec(args.benchmark)
     warnings = validate_spec(spec)
@@ -154,6 +177,7 @@ def cmd_run_start(args) -> int:
         spec = load_spec(args.benchmark)
         out = _default_out(spec.name, "run")
     cfg = RunConfig(benchmark=str(Path(args.benchmark).resolve()), budget_usd=args.budget_usd,
+                    goal=args.goal or "", constraints=list(args.constraint or []), target=args.target,
                     wall_hours=args.hours, max_iterations=args.max_iters, max_no_improve=args.max_no_improve,
                     repeats=args.repeats, debug_attempts=args.debug_attempts, eval_mode=args.mode,
                     analyze=not args.no_analyze)
@@ -170,6 +194,13 @@ def cmd_run_start(args) -> int:
         data = R.load_resources(Path(args.resources))
         R.apply_to_config(data, cfg)
         launcher = LocalLauncher(R.slots_from(data))
+        # explicit flags win over the plan file
+        if args.goal:
+            cfg.goal = args.goal
+        if args.constraint:
+            cfg.constraints = list(args.constraint)
+        if args.target is not None:
+            cfg.target = args.target
     if (out / "tree.sqlite").exists():
         print(f"✗ {out} already contains a run; use `marble run resume {out}`", file=sys.stderr)
         return 1
@@ -207,7 +238,8 @@ def cmd_run_plan(args) -> int:
     gpus = None if args.gpus is None else ([] if args.gpus in ("", "none") else [int(g) for g in args.gpus.split(",")])
     past = R.past_iterations(Path(args.runs_root), spec.bench_dir.name)
     plan = R.make_plan(spec, hw=hw, calibration=cal, hours=args.hours, budget_usd=args.budget_usd, gpus=gpus,
-                       past_costs=[c for c, _ in past], past_seconds=[t for _, t in past], analyze_s=analyze_s)
+                       past_costs=[c for c, _ in past], past_seconds=[t for _, t in past], analyze_s=analyze_s,
+                       goal=args.goal or "", constraints=list(args.constraint or []), target=args.target)
     (out / "resources.yaml").write_text(yaml.safe_dump(plan["resources"], sort_keys=False))
     (out / "resource_plan.md").write_text(plan["markdown"])
     (out / "hardware.json").write_text(json.dumps(hw, indent=2))
@@ -318,6 +350,32 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--cpus-per-slot", type=int, help="CPUs per slot (default: even split)")
             sp.add_argument("--pin", action="store_true", help="pin each slot to its own CPU range")
 
+    ini = bench.add_parser("init", help="create a benchmark from an existing repo and a goal")
+    ini.add_argument("repo", help="the project to improve (snapshotted as the pristine baseline)")
+    ini.add_argument("--out", required=True, help="benchmark directory to create")
+    ini.add_argument("--goal", required=True, help="the research goal in plain language")
+    ini.add_argument("--eval-cmd", required=True, help="command run from the repo root that measures the goal; may use {out}")
+    ini.add_argument("--full-cmd", help="optional slower/larger confirmation command (the 'full' mode)")
+    g2 = ini.add_argument_group("score")
+    g2.add_argument("--score-regex", help="regex with one group around the number, matched in the command's output")
+    g2.add_argument("--score-file", help="JSON file the command writes, e.g. {out}/score.json")
+    g2.add_argument("--score-key", default="score", help="metric name (and JSON key)")
+    g2.add_argument("--direction", required=True, choices=["maximize", "minimize"])
+    g2.add_argument("--correctness-key", help="JSON key that must be true (needs --score-file)")
+    ini.add_argument("--editable", action="append", required=True, help="glob the agents may change (repeatable)")
+    ini.add_argument("--protected", action="append", default=[], help="glob that must never change (repeatable)")
+    ini.add_argument("--name")
+    ini.add_argument("--timeout", type=float, default=600.0)
+    ini.add_argument("--full-timeout", type=float)
+    ini.add_argument("--repeats", type=int, default=3)
+    ini.add_argument("--min-rel-improvement", type=float, default=0.02)
+    ini.add_argument("--gpu", type=int, default=0, help="GPUs per evaluation")
+    ini.add_argument("--cpu", type=int, default=1, help="CPUs per evaluation")
+    ini.add_argument("--env", action="append", default=[], help="KEY=VALUE for the evaluation (repeatable)")
+    ini.add_argument("--max-mb", type=float, default=500.0)
+    ini.add_argument("--force", action="store_true")
+    ini.set_defaults(func=cmd_bench_init)
+
     v = bench.add_parser("validate", help="check benchmark.yaml against the repo")
     common(v, launch=False)
     v.add_argument("--candidate", help="also check that a candidate dir only changes editable files")
@@ -361,6 +419,11 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--cpus-per-slot", type=int)
         sp.add_argument("--pin", action="store_true")
 
+    def goal_opts(sp):
+        sp.add_argument("--goal", help="the research goal in plain language (shown to every agent)")
+        sp.add_argument("--constraint", action="append", help="hard requirement, e.g. 'no new dependencies' (repeatable)")
+        sp.add_argument("--target", type=float, help="stop when the best score reaches this value")
+
     def sup_opts(sp):
         sp.add_argument("--max-restarts", type=int, default=3)
         sp.add_argument("--heartbeat-stale-s", type=float, default=120.0)
@@ -381,6 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--inspector", choices=["llm", "rule", "off"], default="llm", help="job watchdog investigations")
     rs.add_argument("--supervise", action="store_true", help="run under the supervisor (restarts on crash/hang)")
     rs.add_argument("--resources", help="resources.yaml from `marble run plan` (slots, budget, models, run settings)")
+    goal_opts(rs)
     sup_opts(rs)
     slots(rs)
     rs.set_defaults(func=cmd_run_start)
@@ -393,6 +457,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--repeats", type=int, default=2, help="baseline calibration repeats")
     rp.add_argument("--no-analyze", action="store_true", help="do not time the analyze tools")
     rp.add_argument("--runs-root", default="runs", help="earlier runs used for cost estimates")
+    goal_opts(rp)
     slots(rp)
     rp.set_defaults(func=cmd_run_plan)
 

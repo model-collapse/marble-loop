@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import statistics
 import time
@@ -156,14 +157,28 @@ def run_eval(
             res.status, res.error = "failed", f"exit code {job.returncode}; see {out_dir / 'eval.log'}"
             return finish(res)
 
-        score_path = Path(render(spec.score.file, **values))
-        if not score_path.is_absolute():
-            score_path = room.path / score_path
-        try:
-            data = json.loads(score_path.read_text())
-        except (OSError, json.JSONDecodeError) as e:
-            res.status, res.error = "invalid_output", f"cannot read score file {score_path}: {e}"
-            return finish(res)
+        data: dict = {}
+        if spec.score.file is not None:
+            score_path = Path(render(spec.score.file, **values))
+            if not score_path.is_absolute():
+                score_path = room.path / score_path
+            try:
+                data = json.loads(score_path.read_text())
+            except (OSError, json.JSONDecodeError) as e:
+                res.status, res.error = "invalid_output", f"cannot read score file {score_path}: {e}"
+                return finish(res)
+        if spec.score.regex is not None:
+            log_text = (out_dir / "eval.log").read_text(errors="replace")
+            hits = re.findall(spec.score.regex, log_text, re.M)
+            if not hits:
+                res.status, res.error = "invalid_output", f"score.regex {spec.score.regex!r} found no match in the output"
+                return finish(res)
+            last = hits[-1][0] if isinstance(hits[-1], tuple) else hits[-1]
+            try:
+                data[spec.score.key] = float(last)
+            except ValueError:
+                res.status, res.error = "invalid_output", f"score.regex matched {last!r}, not a number"
+                return finish(res)
         res.metrics = {"raw": data}
 
         for k in spec.score.extra_keys:

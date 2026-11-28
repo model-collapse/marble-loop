@@ -94,10 +94,11 @@ class AnalyzeTool(CommandSpec):
 
 @dataclass
 class ScoreSpec:
-    file: str
-    key: str
-    direction: str  # "maximize" | "minimize"
+    file: str | None     # JSON file written by the evaluator (or None when the score comes from `regex`)
+    key: str             # metric name (and key into the JSON file)
+    direction: str       # "maximize" | "minimize"
     extra_keys: list[str] = field(default_factory=list)
+    regex: str | None = None   # read the score from the evaluator's output: last match of group 1
 
     def better(self, a: float, b: float) -> bool:
         """True if score a is strictly better than b."""
@@ -231,16 +232,30 @@ def parse_spec(raw: dict, bench_dir: Path) -> BenchmarkSpec:
 
     sc = raw.get("score")
     _expect_mapping(sc, "score")
-    _reject_unknown(sc, {"file", "key", "direction", "extra_keys"}, "score")
+    _reject_unknown(sc, {"file", "key", "direction", "extra_keys", "regex"}, "score")
     if sc.get("direction") not in ("maximize", "minimize"):
         raise SpecError("score.direction must be 'maximize' or 'minimize'")
-    for k in ("file", "key"):
-        if not isinstance(sc.get(k), str) or not sc[k]:
-            raise SpecError(f"score.{k} is required")
-    _check_placeholders(sc["file"], "score.file")
+    if not isinstance(sc.get("key"), str) or not sc["key"]:
+        raise SpecError("score.key is required")
+    regex = sc.get("regex")
+    if regex is not None:
+        if not isinstance(regex, str):
+            raise SpecError("score.regex must be a string")
+        try:
+            rx = re.compile(regex, re.M)
+        except re.error as e:
+            raise SpecError(f"score.regex does not compile: {e}") from None
+        if rx.groups < 1:
+            raise SpecError("score.regex needs one capture group around the number, e.g. 'val_loss: ([-+0-9.eE]+)'")
+    if sc.get("file") is None and regex is None:
+        raise SpecError("score needs `file` (JSON written by the evaluator) or `regex` (parsed from its output)")
+    if sc.get("file") is not None:
+        if not isinstance(sc["file"], str) or not sc["file"]:
+            raise SpecError("score.file must be a non-empty string")
+        _check_placeholders(sc["file"], "score.file")
     score = ScoreSpec(
-        file=sc["file"], key=sc["key"], direction=sc["direction"],
-        extra_keys=_str_list(sc.get("extra_keys", []), "score.extra_keys"),
+        file=sc.get("file"), key=sc["key"], direction=sc["direction"],
+        extra_keys=_str_list(sc.get("extra_keys", []), "score.extra_keys"), regex=regex,
     )
 
     correctness = None
@@ -308,7 +323,9 @@ def validate_spec(spec: BenchmarkSpec) -> list[str]:
     if not spec.protected:
         warnings.append("no protected files: the evaluator itself is not checksum-guarded")
     if spec.correctness is None:
-        warnings.append("no correctness gate: any score is accepted")
+        warnings.append("no correctness gate: any score is accepted (only a zero exit code is required)")
+    if spec.correctness is not None and spec.score.file is None:
+        raise SpecError("correctness needs score.file (the gate is read from the evaluator's JSON output)")
     if spec.noise.repeats == 1:
         warnings.append("noise.repeats=1: improvements cannot be separated from noise")
     if spec.default_mode != "quick" and len(spec.evaluate) > 1:

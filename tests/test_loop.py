@@ -298,3 +298,15 @@ def test_old_run_schema_is_migrated(tmp_path):
     st = RunState(d)
     n = st.nodes()[0]
     assert n.score == 1.0 and n.full_score is None and n.family is None
+
+
+def test_guard_blocks_whole_reads_of_large_files(tmp_path):
+    from marble.hooks import check_read
+    big = tmp_path / "data.txt"
+    big.write_text("x" * 300_000)
+    small = tmp_path / "code.py"
+    small.write_text("print(1)\n")
+    assert "293 KB" in check_read({"tool_name": "Read", "tool_input": {"file_path": str(big)}})
+    assert check_read({"tool_name": "Read", "tool_input": {"file_path": str(big), "offset": 1, "limit": 20}}) is None
+    assert check_read({"tool_name": "Read", "tool_input": {"file_path": str(small)}}) is None
+    assert check_read({"tool_name": "Edit", "tool_input": {"file_path": str(big)}}) is None

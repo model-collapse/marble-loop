@@ -78,6 +78,9 @@ _NODE_FIELDS = [f.name for f in fields(Node)]
 @dataclass
 class RunConfig:
     benchmark: str
+    goal: str = ""                      # the user's research goal, shown to every agent
+    constraints: list[str] = field(default_factory=list)   # hard requirements from the user
+    target: float | None = None         # stop when the best score reaches this (in the score's direction)
     budget_usd: float = 20.0
     wall_hours: float = 2.0
     max_iterations: int = 20

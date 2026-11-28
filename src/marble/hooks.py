@@ -20,6 +20,28 @@ from pathlib import Path
 from .cleanroom import match_any
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+MAX_READ_BYTES = 256 * 1024   # whole-file reads above this are blocked (datasets blow up agent context and cost)
+
+
+def check_read(payload: dict, max_bytes: int = MAX_READ_BYTES) -> str | None:
+    """Block reading a large file in full; slices (offset/limit) are allowed."""
+    if payload.get("tool_name") != "Read":
+        return None
+    ti = payload.get("tool_input") or {}
+    target = ti.get("file_path")
+    if not target or ti.get("limit"):
+        return None
+    p = Path(target)
+    if not p.is_absolute():
+        p = Path(payload.get("cwd") or os.getcwd()) / p
+    try:
+        size = p.stat().st_size
+    except OSError:
+        return None
+    if size > max_bytes:
+        return (f"{target} is {size / 1024:.0f} KB; reading it in full would flood your context. Read a slice "
+                f"(e.g. offset=1, limit=50), or rely on its size/structure described elsewhere.")
+    return None
 
 
 def check_edit(payload: dict, worktree: str, editable: list[str]) -> str | None:
@@ -50,6 +72,10 @@ def guard() -> int:
         payload = json.load(sys.stdin)
     except json.JSONDecodeError:
         print("MARBLE guard: invalid hook payload", file=sys.stderr)
+        return 2
+    reason = check_read(payload, int(os.environ.get("MARBLE_MAX_READ_BYTES", MAX_READ_BYTES)))
+    if reason:
+        print(f"MARBLE: read blocked: {reason}", file=sys.stderr)
         return 2
     worktree = os.environ.get("MARBLE_WORKTREE")
     try:

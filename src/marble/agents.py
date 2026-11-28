@@ -65,10 +65,13 @@ def claude_binary() -> str:
 
 def _settings(call: AgentCall) -> dict:
     s: dict = {"includeCoAuthoredBy": False}
-    if call.editable is not None:
-        guard = f"{shlex.quote(sys.executable)} -m marble.hooks guard"
-        s["hooks"] = {"PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit",
-                                      "hooks": [{"type": "command", "command": guard, "timeout": 30}]}]}
+    if not call.tools:
+        return s
+    guard = f"{shlex.quote(sys.executable)} -m marble.hooks guard"
+    # Read: no whole-file reads of large files (any role). Edits: only editable files (editing roles).
+    matcher = "Read|Edit|Write|MultiEdit|NotebookEdit" if call.editable is not None else "Read"
+    s["hooks"] = {"PreToolUse": [{"matcher": matcher,
+                                  "hooks": [{"type": "command", "command": guard, "timeout": 30}]}]}
     return s
 
 

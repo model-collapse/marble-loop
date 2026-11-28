@@ -81,8 +81,24 @@ REFLECTOR_SCHEMA = {
 }
 
 
-def system_prompt(role: str, spec: BenchmarkSpec) -> str:
+def goal_block(goal: str = "", constraints: list[str] | None = None, target: float | None = None,
+               spec: BenchmarkSpec | None = None) -> str:
+    if not (goal or constraints or target is not None):
+        return ""
+    lines = ["", "Research goal (from the user; this is what the work is for):", f"  {goal or '(see benchmark description)'}"]
+    if constraints:
+        lines.append("Constraints (hard requirements; a candidate that violates one is a failure):")
+        lines += [f"  - {c}" for c in constraints]
+    if target is not None and spec is not None:
+        op = ">=" if spec.score.direction == "maximize" else "<="
+        lines.append(f"Target: {spec.score.key} {op} {target:g} (the run stops when it is reached).")
+    return "\n".join(lines) + "\n"
+
+
+def system_prompt(role: str, spec: BenchmarkSpec, goal: str = "", constraints: list[str] | None = None,
+                  target: float | None = None) -> str:
     gate = f"{spec.correctness.key} == {spec.correctness.equals!r}" if spec.correctness else "none"
+    gb = goal_block(goal, constraints, target, spec).replace("\n", "\n        ")
     return textwrap.dedent(f"""\
         You are the {role} in MARBLE, an automated analyze→refine research loop on a white-box benchmark.
 
@@ -90,12 +106,13 @@ def system_prompt(role: str, spec: BenchmarkSpec) -> str:
         {spec.description.strip()}
         Score: `{spec.score.key}`, {spec.score.direction}. Correctness gate: {gate}.
         Editable files (globs): {spec.editable}. Protected files (read them freely, never modify): {spec.protected}.
-
+        {gb}
         Integrity rules (violations are detected and the candidate is discarded):
         - Never modify, wrap, monkeypatch or special-case the evaluator, its inputs, its timing or its caches.
         - Solutions must be general: no hard-coding of test data or expected outputs.
         - Do not weaken correctness (precision, tolerances, skipped work) to gain speed.
-        Work from evidence. Be concise. Your final answer must be the requested JSON object.""")
+        Work from evidence. Be concise. Do not read large data files in full (check their size; read small
+        slices). Your final answer must be the requested JSON object.""")
 
 
 def _json(v, limit: int = 6000) -> str:

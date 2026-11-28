@@ -130,7 +130,8 @@ class Controller:
         if remaining < 0.05:
             raise BudgetExhausted(f"budget exhausted before {role} (remaining ${remaining:.2f})")
         call = AgentCall(
-            role=role, model=self.cfg.models[role], prompt=prompt, system=roles.system_prompt(role, self.spec),
+            role=role, model=self.cfg.models[role], prompt=prompt,
+            system=roles.system_prompt(role, self.spec, self.cfg.goal, self.cfg.constraints, self.cfg.target),
             cwd=cwd, tools=tools, schema=schema,
             max_budget_usd=min(self.cfg.role_budget_usd.get(role, 1.0), remaining),
             timeout_s=self.cfg.role_timeout_s.get(role, 600),
@@ -309,7 +310,10 @@ class Controller:
                 self.state.event("unpaused")
                 continue
             usd_it, s_it = self.pace().per_iter()
-            if it >= self.cfg.max_iterations:
+            if self.target_reached():
+                b = self.state.best()
+                stop = f"target reached: {self.spec.score.key} = {self._best_value(b):.6g} (target {self.cfg.target:g})"
+            elif it >= self.cfg.max_iterations:
                 stop = f"iteration limit ({self.cfg.max_iterations})"
             elif self.elapsed_h() >= self.cfg.wall_hours:
                 stop = f"wall clock limit ({self.cfg.wall_hours} h)"
@@ -341,6 +345,20 @@ class Controller:
         best = self.state.best()
         self.write_report(stop)
         return best
+
+    # ------------------------------------------------------------------ goal / target
+    def _best_value(self, n: Node) -> float:
+        # prefer the confirmation (full-mode) score when there is one: a quick-mode fluke must not end the run
+        return n.full_score if n.full_score is not None else n.score
+
+    def target_reached(self) -> bool:
+        if self.cfg.target is None:
+            return False
+        b = self.state.best()
+        if b is None or b.score is None:
+            return False
+        v = self._best_value(b)
+        return v >= self.cfg.target if self.spec.score.direction == "maximize" else v <= self.cfg.target
 
     # ------------------------------------------------------------------ search policy
     def _durations(self) -> dict[int, float]:
