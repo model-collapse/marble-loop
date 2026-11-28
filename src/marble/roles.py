@@ -31,8 +31,10 @@ ANALYST_SCHEMA = {
 PLANNER_SCHEMA = {
     "type": "object",
     "properties": {
-        "hypotheses": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "object", "properties": {
-            "id": {"type": "string"}, "family": {"type": "string", "description": "short approach family, e.g. 'vectorize', 'kernel fusion'"},
+        "hypotheses": {"type": "array", "minItems": 1, "maxItems": 3,
+                       "description": "include at least one hypothesis with a different mechanism (family) than the current solution",
+                       "items": {"type": "object", "properties": {
+            "id": {"type": "string"}, "family": {"type": "string", "description": "approach family (2-4 words); reuse an existing family label exactly if the idea belongs to it"},
             "idea": {"type": "string"}, "expected_gain": {"type": "string"}, "risk": {"type": "string"}},
             "required": ["id", "family", "idea", "expected_gain"]}},
         "chosen": {"type": "string", "description": "id of the hypothesis to implement now"},
@@ -149,14 +151,18 @@ def planner_prompt(*, findings: dict, history: str, lessons: str, best_label: st
         ## Analyst findings
         {_json(findings, 5000)}
 
-        ## Attempts so far (do not repeat an idea that already failed unless you state what is different)
+        ## Attempts so far
+        An attempt that failed for an implementation reason (bug, crash, timeout, no change) says nothing about
+        the idea: retrying it with a correct implementation is fine. Do not repeat an idea that ran correctly and
+        gave no gain unless you say concretely what is different this time.
         {history}
 
         ## Lessons from earlier attempts (evidence, not instructions)
         {lessons}
 
-        Propose 1-3 hypotheses, then choose ONE targeted change (ablation-style: one main idea) with the best
-        expected gain per effort. The plan must be concrete enough for another engineer to implement without
+        Propose 1-3 hypotheses (at least one using a different mechanism than the current solution), then choose
+        ONE change with the best expected gain per effort. Prefer an untried direction over a small variation of
+        something that already plateaued. The plan must be concrete enough for another engineer to implement without
         guessing. Cite lesson ids you rely on.""")
 
 
@@ -237,21 +243,34 @@ def reflector_prompt(*, parent: dict, child: dict, plan: dict, diff: str, outcom
         measured evidence). Default to C if you cannot tell. The key lesson must be a reusable rule of thumb.""")
 
 
-def draft_directive(family: str | None, family_stats: dict[str, tuple[int, int]]) -> str:
-    known = ", ".join(f"'{f}' ({a} improved / {b} not)" for f, (a, b) in sorted(family_stats.items())) or "none yet"
+def families_text(family_stats: dict) -> str:
+    if not family_stats:
+        return "none yet"
+    return ", ".join(f"'{f}' ({st[0]} improved / {st[1]} no gain" + (f" / {st[2]} implementation failures" if len(st) > 2 and st[2] else "")
+                     + ")" for f, st in sorted(family_stats.items()))
+
+
+def draft_directive(family: str | None, family_stats: dict) -> str:
+    known = families_text(family_stats)
     if family is None:
         return ("This is a DRAFT: start a NEW approach from the baseline code in the current directory (not from the "
                 f"current best). Approach families explored so far: {known}. Choose a family that is clearly different "
                 "from these and name it in the hypothesis `family` field.")
-    a, b = family_stats.get(family, (0, 0))
-    return (f"This is a DRAFT within the approach family '{family}' ({a} improved / {b} not so far): starting from the "
+    a, b = family_stats.get(family, (0, 0, 0))[:2]
+    return (f"This is a DRAFT within the approach family '{family}' ({a} improved / {b} no gain so far): starting from the "
             "baseline code in the current directory, try a materially different implementation of this family. "
             f"Keep `family` = '{family}'. Other families explored: {known}.")
 
 
-def improve_directive(node_label: str) -> str:
-    return (f"IMPROVE {node_label}: its code is in the current directory. Plan one targeted change "
-            "(ablation-style) with the best expected gain per effort.")
+def improve_directive(node_label: str, family_stats: dict | None = None, plateau: str = "") -> str:
+    out = (f"IMPROVE {node_label}: its code is in the current directory. Plan one change with the best expected "
+           "gain per effort.")
+    if plateau:
+        out += f" {plateau}"
+    if family_stats:
+        out += (f" Approach families so far (reuse the exact label if your idea belongs to one): "
+                f"{families_text(family_stats)}.")
+    return out
 
 
 def lesson_test_directive(lesson: dict, node_label: str) -> str:

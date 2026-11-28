@@ -228,10 +228,43 @@ class Controller:
                 except json.JSONDecodeError:
                     idea = n.plan[:160]
             s = f"{n.score:.6g}" if n.score is not None else "-"
-            verdict = "BEST" if n.is_best else ("improved" if n.improved else n.status)
+            verdict = self._outcome(n)
             full = f" full={_full(n)}" if n.full_status else ""
             rows.append(f"#{n.id} (from #{n.parent}) {n.kind:<7} {n.eval_status or '-':<14} score={s:<12}{full} {verdict:<9} {idea}")
         return "\n".join(rows) or "(none yet)"
+
+    def _outcome(self, n: Node) -> str:
+        """Short outcome for the planner's history, separating implementation failures from idea outcomes."""
+        if n.kind == "root":
+            return "baseline" + (" (BEST)" if n.is_best else "")
+        if n.is_best:
+            return "BEST"
+        if n.status in policy.IMPL_FAILURE:
+            why = {"buggy": "bug/crash", "aborted": "agent failure", "no_change": "no change made",
+                   "duplicate": "duplicate code"}[n.status]
+            return f"failed: implementation ({why}; idea untested)"
+        if n.improved:
+            return "improved on parent"
+        causes = {l["cause"] for l in self.lessons.all() if l["node"] == n.id and l.get("cause")}
+        if "E_idea_failure" in causes:
+            return "no gain: idea failed (measured)"
+        if causes & {"B_untuned", "A_not_applied_or_buggy", "C_interaction"}:
+            return "no gain: likely implementation/tuning"
+        return "no gain"
+
+    def _drafted_families(self) -> set[str]:
+        return {n.family for n in self.state.nodes() if n.kind == "draft" and n.family and n.finished}
+
+    def _plateau_note(self, parent: Node) -> str:
+        kids = [c for c in self.state.nodes() if c.parent == parent.id and c.status == "evaluated"]
+        if kids and not any(c.improved for c in kids):
+            return ("An earlier change from this node ran correctly but gave no gain: prefer a structurally different "
+                    "mechanism over another small variation.")
+        done = [n for n in self.state.nodes() if n.kind != "root" and n.finished]
+        recent = done[-self.cfg.stagnation_n:]
+        if len(recent) == self.cfg.stagnation_n and not any(n.is_best or n.improved for n in recent):
+            return "The search has plateaued: look for a bottleneck or mechanism not yet addressed."
+        return ""
 
     def lessons_text(self, query: str = "", types: tuple[str, ...] | None = None) -> str:
         return self.lessons.format(self.lessons.for_prompt(query, self.cfg.lessons_in_prompt, types))
@@ -318,7 +351,19 @@ class Controller:
             elif self.elapsed_h() >= self.cfg.wall_hours:
                 stop = f"wall clock limit ({self.cfg.wall_hours} h)"
             elif no_improve >= self.cfg.max_no_improve:
-                stop = f"no improvement in {no_improve} iterations"
+                drafted = self._drafted_families()
+                if self.cfg.search == "mcts" and len(drafted) < self.cfg.min_families_before_stop:
+                    # Do not give up on a plateau before trying enough genuinely different approaches.
+                    self._force_draft = True
+                    no_improve = self.cfg.max_no_improve - 1
+                    self.incidents.add(insp.Incident(
+                        "stagnation", None, f"no progress in {self.cfg.max_no_improve} iterations, but only "
+                        f"{len(drafted)}/{self.cfg.min_families_before_stop} approach families drafted "
+                        f"({', '.join(sorted(drafted)) or 'none'}); drafting a new direction instead of stopping",
+                        action="explore"))
+                else:
+                    stop = (f"no progress in {no_improve} iterations after {len(drafted)} approach families "
+                            f"({', '.join(sorted(drafted))})")
             elif self.remaining_usd() < 0.5:
                 stop = f"budget nearly exhausted (${self.remaining_usd():.2f} left)"
             elif usd_it and self.remaining_usd() < 0.8 * usd_it:
@@ -339,7 +384,10 @@ class Controller:
             except BudgetExhausted as e:
                 stop = str(e)
                 break
-            no_improve = 0 if improved else no_improve + 1
+            last = self.state.nodes()[-1]
+            # progress = a new best, or a branch that is still climbing (beat its parent): a new direction that
+            # starts below the best must not count as stagnation while it improves
+            no_improve = 0 if (improved or last.improved) else no_improve + 1
         self.state.event("run_stopped", reason=stop, cost=self.state.total_cost())
         self.log(f"\nStopped: {stop}")
         best = self.state.best()
@@ -380,6 +428,9 @@ class Controller:
 
     def select(self) -> tuple[Node, str]:
         self._lesson_test = None
+        if getattr(self, "_force_draft", False):
+            self._force_draft = False
+            return self.state.nodes()[0], "draft"
         done = sum(1 for n in self.state.nodes() if n.kind != "root" and n.finished)
         every = self.cfg.lesson_test_every
         if every and done and done % every == every - 1:
@@ -390,7 +441,7 @@ class Controller:
                 return best, "lesson_test"
         if self.cfg.search == "greedy":
             return self.state.best(), "improve"
-        pc = policy.PolicyConfig(c_uct=self.cfg.c_uct, max_children=self.cfg.max_children,
+        pc = policy.PolicyConfig(c_uct=self.cfg.c_uct, max_children=self.cfg.max_children, max_attempts=self.cfg.max_attempts,
                                  stagnation_n=self.cfg.stagnation_n, time_penalty_w=self.cfg.time_penalty_w)
         nid, action = policy.select(self.state.nodes(), direction=self.spec.score.direction, durations=self._durations(),
                                     timeout_s=self.spec.mode(self.cfg.eval_mode).timeout, cfg=pc,
@@ -404,9 +455,9 @@ class Controller:
         if action == "lesson_test" and self._lesson_test:
             self.state.event("lesson_test", node=node.id, lesson=self._lesson_test["id"])
             return roles.lesson_test_directive(self._lesson_test, f"node #{parent.id}")
-        if action != "draft":
-            return roles.improve_directive(f"node #{parent.id}")
         stats = policy.family_stats(self.state.nodes(), self._families())
+        if action != "draft":
+            return roles.improve_directive(f"node #{parent.id}", stats, self._plateau_note(parent))
         fam = policy.choose_family(stats, random.Random(self.cfg.seed * 7919 + node.id))
         self.state.event("draft_family", node=node.id, family=fam, stats=stats)
         return roles.draft_directive(fam, stats)
@@ -440,8 +491,14 @@ class Controller:
                         prompt=roles.planner_prompt(findings=findings, history=self.history(),
                                                     lessons=self.lessons_text(lq, sol_types), best_label=f"node #{parent.id}",
                                                     directive=directive))
-        if not pr.ok:
-            return self._abort(node, f"planner failed: {pr.error}")
+        if not pr.ok:   # one retry: a transient failure must not cost the whole iteration
+            self.log(f"    planner failed ({pr.error}); retrying once")
+            pr = self.agent("planner", node, cwd=wt, tools=READ_TOOLS, schema=roles.PLANNER_SCHEMA,
+                            prompt=roles.planner_prompt(findings=findings, history=self.history(),
+                                                        lessons=self.lessons_text(lq, sol_types), best_label=f"node #{parent.id}",
+                                                        directive=directive) + "\n\nKeep the plan short and concrete.")
+            if not pr.ok:
+                return self._abort(node, f"planner failed twice: {pr.error}")
         plan = pr.output
         similar = self._similar_plan(plan, exclude=node.id)
         if similar is not None:
@@ -461,15 +518,23 @@ class Controller:
         node.plan = json.dumps(plan)
         (nd / "plan.json").write_text(json.dumps(plan, indent=2))
         chosen = next((h for h in plan["hypotheses"] if h["id"] == plan["chosen"]), plan["hypotheses"][0])
-        node.family = policy.normalize_family(chosen.get("family"))
+        node.family = policy.canonical_family(chosen.get("family"), sorted(set(self._families().values())))
         self.log(f"    plan: [{chosen.get('family')}] {chosen.get('idea')[:150]}")
         # 3. implement
         ir = self.agent("implementer", node, cwd=wt, tools=EDIT_TOOLS, schema=roles.IMPLEMENTER_SCHEMA, editable=True,
                         prompt=roles.implementer_prompt(plan=plan, smoke_cmd=self.smoke_cmd(),
                                                         expected_s=self.expected_eval_s(self.cfg.eval_mode),
                                                         max_smoke_s=self.cfg.max_smoke_s))
-        if not ir.ok:
-            return self._abort(node, f"implementer failed: {ir.error}")
+        if not ir.ok:   # one retry with a smaller scope before giving up on the idea
+            self.log(f"    implementer failed ({ir.error}); retrying once with a smaller scope")
+            ir = self.agent("implementer", node, cwd=wt, tools=EDIT_TOOLS, schema=roles.IMPLEMENTER_SCHEMA, editable=True,
+                            prompt=roles.implementer_prompt(plan=plan, smoke_cmd=self.smoke_cmd(),
+                                                            expected_s=self.expected_eval_s(self.cfg.eval_mode),
+                                                            max_smoke_s=self.cfg.max_smoke_s)
+                            + f"\n\nA previous attempt did not finish ({ir.error}). Implement the smallest complete "
+                              "version of the plan first; skip optional extras and long self-tests.")
+            if not ir.ok:
+                return self._abort(node, f"implementer failed twice: {ir.error}")
         node.summary = ir.output.get("summary")
         if not self._commit(node, wt, f"node {node.id}: {chosen.get('idea', '')[:60]}"):
             node.status, node.finished = "no_change", time.time()
@@ -654,7 +719,8 @@ class Controller:
         text = insp.chosen_text(plan)
         best = None
         for n in self.state.nodes():
-            if n.id == exclude or not n.plan:
+            # a retry of an idea whose earlier attempt failed for implementation reasons is allowed
+            if n.id == exclude or not n.plan or n.status in policy.IMPL_FAILURE:
                 continue
             try:
                 sim = insp.plan_similarity(text, insp.chosen_text(json.loads(n.plan)))

@@ -260,6 +260,9 @@ class JobWatch:
                                             evidence={"samples": ev.get("recent_samples")}))
                 return
             action = "kill_and_abandon" if v.action == "kill_and_abandon" else "kill_and_debug"
+            # Abandoning skips debugging: only allow it when the job is far beyond expectation, else debug.
+            if action == "kill_and_abandon" and not (self.expected and handle.elapsed() >= 3.0 * self.expected):
+                action = "kill_and_debug"
             self.kill_reason = f"Inspector ({reason}): {v.diagnosis}"
             self.incidents.add(Incident(reason, self.node, f"{self.label}: {v.diagnosis}", action=action,
                                         evidence={"samples": ev.get("recent_samples"),

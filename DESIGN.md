@@ -636,6 +636,24 @@ Carry-overs (M5): parallel trees + shared-pool quotas/canary/diversity guard; te
 (ssh/Slurm/K8s); official-evaluator comparisons (AlgoTune) and ablations; mid-call agent monitoring
 (stream-json); stale-negative fingerprints and revival probes.
 
+
+### 12.6 Exploration / anti-give-up audit (2026-11-28)
+Question: does the harness push toward new directions (same goal and metric) and avoid giving up too early?
+
+| # | Finding | Fix |
+|---|---|---|
+| F1 | Stagnation counted only new global bests: a fresh draft starts below the best, so its first gains counted as "no improvement" and could stop the run as a new direction began | progress = new best **or** beat its parent; no stagnation stop before `min_families_before_stop` (3) approach families were drafted — stagnation forces a new draft instead |
+| F2 | Free-text family labels: ~1 label per node (m3-ln-1: 5 for 6 nodes), so Thompson sampling over families learned nothing | `canonical_family()` maps variants onto existing labels; planner sees the family list and must reuse labels |
+| F3 | Bugs, crashes, no-change and duplicates counted as failures of the *idea* | family stats count only evaluated attempts; implementation failures tracked separately (§5.5.11) |
+| F4 | Buggy children used up a node's 2 child slots | slots count evaluated children; separate cap on total attempts (`max_attempts` 4) |
+| F5 | "Do not repeat an idea that already failed" + repeat-idea detector also blocked retries of ideas that had only crashed | history labels outcomes (implementation failure vs measured no-gain vs idea failure); retries of implementation failures allowed and not flagged |
+| F6 | A failed planner/implementer call (timeout, $ cap) aborted the iteration | one retry each (implementer: smallest complete version) |
+| F7 | Improve directives always asked for an ablation-style tweak, no plateau signal | plateau note ("prefer a structurally different mechanism"); planner must include one hypothesis with a different mechanism |
+| F8 | Inspector `kill_and_abandon` skipped debugging on a judgement call | allowed only when the job is ≥ 3× its expected duration; otherwise kill-and-debug |
+
+Not yet: context fingerprints for stale negative lessons and explicit revival probes (§5.5.11 (6)(7));
+cross-run memory of families. Tests: tests/test_explore.py.
+
 ---
 
 ## 13. Open questions

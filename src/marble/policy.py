@@ -30,10 +30,14 @@ EPS = 0.01
 NEW_FAMILY = None
 
 
+IMPL_FAILURE = ("buggy", "aborted", "no_change", "duplicate")   # says nothing about the idea itself
+
+
 @dataclass
 class PolicyConfig:
     c_uct: float = 1.0
-    max_children: int = 2
+    max_children: int = 2          # evaluated (valid) improve attempts per node
+    max_attempts: int = 4          # all attempts per node, incl. implementation failures (bugs do not use up slots)
     stagnation_n: int = 3
     time_penalty_w: float = -0.07
 
@@ -108,7 +112,10 @@ def select(nodes: list[Node], *, direction: str, durations: dict[int, float], ti
     st = subtree_stats(root.id, ch, by_id, r)
 
     def expandable(n: Node) -> bool:
-        return n.kind != "root" and valid(n) and len(ch.get(n.id, [])) < cfg.max_children
+        kids = ch.get(n.id, [])
+        evaluated = [c for c in kids if c.status == "evaluated"]
+        return (n.kind != "root" and valid(n) and len(evaluated) < cfg.max_children
+                and len(kids) < cfg.max_attempts)
 
     def has_frontier(n: Node) -> bool:
         return expandable(n) or any(has_frontier(c) for c in ch.get(n.id, []))
@@ -131,22 +138,31 @@ def select(nodes: list[Node], *, direction: str, durations: dict[int, float], ti
         v = max(cand, key=lambda c: (uct(c), -c.id))
 
 
-def family_stats(nodes: list[Node], families: dict[int, str]) -> dict[str, tuple[int, int]]:
-    """family -> (successes, failures); success = the node improved on its parent."""
-    st: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+def family_stats(nodes: list[Node], families: dict[int, str]) -> dict[str, tuple[int, int, int]]:
+    """family -> (successes, failures, implementation failures).
+
+    Only *evaluated* attempts are evidence about an idea: success = it improved on its parent, failure = it
+    ran correctly and did not. Bugs, crashes, no-change and duplicates are counted separately and never
+    lower the family's odds (DESIGN.md §5.5.11: a failed implementation is not a failed idea).
+    """
+    st: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
     for n in nodes:
         f = families.get(n.id)
         if not f or n.kind == "root" or not n.finished:
             continue
-        st[f][0 if n.improved else 1] += 1
-    return {k: (v[0], v[1]) for k, v in st.items()}
+        if n.status in IMPL_FAILURE:
+            st[f][2] += 1
+        else:
+            st[f][0 if n.improved else 1] += 1
+    return {k: (v[0], v[1], v[2]) for k, v in st.items()}
 
 
 def choose_family(stats: dict[str, tuple[int, int]], rng: random.Random, new_prior: tuple[float, float] = (1.0, 1.0)
                   ) -> str | None:
     """Thompson sampling over known families plus a 'new family' arm (returns None for new)."""
     best, best_v = NEW_FAMILY, rng.betavariate(*new_prior)
-    for fam, (s, f) in stats.items():
+    for fam, st in stats.items():
+        s, f = st[0], st[1]
         v = rng.betavariate(1.0 + s, 1.0 + f)
         if v > best_v:
             best, best_v = fam, v
@@ -155,3 +171,34 @@ def choose_family(stats: dict[str, tuple[int, int]], rng: random.Random, new_pri
 
 def normalize_family(f: str | None) -> str:
     return " ".join((f or "").lower().replace("/", " ").replace("-", " ").split())[:60]
+
+
+_STOP = {"the", "and", "for", "with", "via", "of", "a", "an", "to", "in", "on", "by", "custom", "new", "use", "using"}
+
+
+def _fam_words(f: str) -> set[str]:
+    return {w for w in normalize_family(f).replace("(", " ").replace(")", " ").replace(",", " ").split()
+            if w not in _STOP and len(w) > 1}
+
+
+def canonical_family(label: str | None, existing: list[str], threshold: float = 0.5) -> str:
+    """Map a planner's free-text family to an existing family when it is the same approach.
+
+    Exact (normalised) match first, then word overlap (Jaccard) >= threshold; otherwise a new short label.
+    Keeps the family statistics meaningful instead of one label per node.
+    """
+    norm = normalize_family(label)
+    if not norm:
+        return "unlabelled"
+    if norm in existing:
+        return norm
+    w = _fam_words(norm)
+    best, best_j = None, 0.0
+    for e in existing:
+        we = _fam_words(e)
+        j = len(w & we) / len(w | we) if w and we else 0.0
+        if j > best_j:
+            best, best_j = e, j
+    if best is not None and best_j >= threshold:
+        return best
+    return " ".join(norm.split()[:6])

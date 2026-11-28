@@ -114,7 +114,9 @@ class RunConfig:
     max_smoke_s: float = 120.0
     search: str = "mcts"                # mcts | greedy
     c_uct: float = 1.0
-    max_children: int = 2               # N_i: improve attempts per valid node
+    max_children: int = 2               # N_i: evaluated improve attempts per valid node
+    max_attempts: int = 4               # all attempts per node incl. implementation failures
+    min_families_before_stop: int = 3   # never stop for stagnation before this many approach families were drafted
     stagnation_n: int = 3               # n_s: re-open the root (draft) after this many candidates without a new best
     time_penalty_w: float = -0.07       # w in R = G * (t/L)^w
     seed: int = 0
