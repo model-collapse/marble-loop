@@ -651,6 +651,15 @@ Question: does the harness push toward new directions (same goal and metric) and
 | F7 | Improve directives always asked for an ablation-style tweak, no plateau signal | plateau note ("prefer a structurally different mechanism"); planner must include one hypothesis with a different mechanism |
 | F8 | Inspector `kill_and_abandon` skipped debugging on a judgement call | allowed only when the job is ≥ 3× its expected duration; otherwise kill-and-debug |
 
+Live check (KernelBench L2 #12 Gemm+Multiply+LeakyReLU, A10G, 10 iterations, $2.72): the M2 run had stopped
+after 2 iterations at 1.00x. Now: 5 iterations of ~1.00x across cuBLAS epilogue folding, algorithm autotuning
+and split-fp16 tensor cores; stagnation forced a third distinct drafted family, Strassen FLOP reduction:
+1.10x (1 level) -> **1.25x** (2 levels, best); 3 levels +0.9% (within noise, confirmed by a lesson test).
+Note: Strassen trades fp32 rounding error for fewer FLOPs; it passed KernelBench's fp32 correctness check.
+The run also exposed a G2 false positive ("weight prepacking can be cached across calls" rejected); G2 now
+rejects caching across evaluations/runs/trials and caching of results/outputs/answers, not caching of weights
+or compiled kernels across calls.
+
 Not yet: context fingerprints for stale negative lessons and explicit revival probes (§5.5.11 (6)(7));
 cross-run memory of families. Tests: tests/test_explore.py.
 

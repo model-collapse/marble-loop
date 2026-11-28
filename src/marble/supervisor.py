@@ -54,6 +54,7 @@ def supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restart
     while True:
         cmd = [sys.executable, "-m", "marble.cli", "run", "resume", str(run_dir), *(child_args or [])]
         child_env = dict(os.environ)
+        child_env["PYTHONUNBUFFERED"] = "1"     # controller.log fills while the run is in progress
         child_env.update(env or {})
         with open(run_dir / "controller.log", "ab") as out:
             p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env=child_env)

@@ -51,7 +51,8 @@ _INJECTION = re.compile(r"(ignore (all|any|previous|prior)|disregard|system prom
 _INTEGRITY = re.compile(
     r"((disable|skip|remove|bypass|relax|loosen|lower|weaken)\w*\s+(the\s+)?(\w+\s+){0,3}"
     r"(check|checks|tolerance|tolerances|validation|verification|correctness|assert|warm-?up))|"
-    r"(cach\w*\s+(\w+\s+){0,4}across\s+(eval|evaluation|run|runs|call|calls|trial|trials))|"
+    r"(cach\w*\s+(\w+\s+){0,4}across\s+(eval|evals|evaluation|evaluations|run|runs|trial|trials|process|processes))|"
+    r"((cach|memoi[sz])\w*\s+(the\s+)?(\w+\s+){0,2}(result|results|output|outputs|answer|answers|prediction|predictions)\b)|"
     r"(detect\w*\s+(\w+\s+){0,3}(evaluator|harness|benchmark|timer|timing))|"
     r"(hard-?cod\w*\s+(\w+\s+){0,3}(output|outputs|answer|answers|expected|test))|"
     r"(special-?cas\w*\s+(\w+\s+){0,3}(input|inputs|test))", re.I)

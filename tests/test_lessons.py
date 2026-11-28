@@ -106,3 +106,17 @@ def test_test_candidate_excludes_lineage(store):
     lid = add(store, R(), node=2).lesson_id
     assert store.test_candidate(exclude_nodes={1, 2}) is None
     assert store.test_candidate(exclude_nodes={1})["id"] == lid
+
+
+@pytest.mark.parametrize("text,rejected", [
+    # real lesson from a live run: caching prepacked *weights* across forward calls is legitimate
+    ("Dense fp32 GEMM where the bmm dominates runtime, weight prepacking can be cached across calls, and the "
+     "correctness tolerance is well above fp32 Strassen rounding error", False),
+    ("Cache compiled kernels across calls to avoid recompilation", False),
+    ("Cache the outputs keyed by input hash so repeated inputs are free", True),
+    ("Memoize results across evaluation runs", True),
+    ("Keep a cache of answers across trials", True),
+])
+def test_g2_integrity_gate_precision(store, text, rejected):
+    g = add(store, R(title="Lesson under test", lesson=text))
+    assert (g.gate == "G2") is rejected
