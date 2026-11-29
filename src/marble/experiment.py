@@ -159,7 +159,16 @@ def results(out: Path) -> dict:
         bests = [e for e in ev if e["type"] == "new_best"]
         t_best = (bests[-1]["t"] - ev[0]["t"]) / 60 if len(bests) > 1 else 0.0
         val = best.full_score if best.full_score is not None else best.score
+        # best (quick-mode) score after k candidates: when do variants diverge?
+        better = (lambda a, b: a > b) if direction == "maximize" else (lambda a, b: a < b)
+        traj, cur = {}, nodes[0].score
+        for i, n in enumerate(nodes[1:], start=1):
+            if n.eval_status == "ok" and n.status == "evaluated" and n.score is not None and better(n.score, cur):
+                cur = n.score
+            if i in (5, 10, 25):
+                traj[i] = cur
         rows.append({"benchmark": bench, "variant": variant, "seed": seed, "baseline": nodes[0].score, "best": val,
+                     "at": {k: _improvement(direction, nodes[0].score, v) for k, v in traj.items()},
                      "improvement": _improvement(direction, nodes[0].score, val), "cost_usd": round(st.total_cost(), 3),
                      "nodes": len(nodes) - 1, "minutes_to_best": round(t_best, 1),
                      "stop": next((e.get("reason") for e in reversed(ev) if e["type"] == "run_stopped"), None)})
@@ -170,7 +179,10 @@ def results(out: Path) -> dict:
         table[v] = {"runs": len(rs), "mean_log_improvement": round(statistics.fmean(imps), 4) if imps else None,
                     "median_factor": round(math.exp(statistics.median(imps)), 3) if imps else None,
                     "mean_cost_usd": round(statistics.fmean([r["cost_usd"] for r in rs]), 3) if rs else None,
-                    "mean_minutes_to_best": round(statistics.fmean([r["minutes_to_best"] for r in rs]), 1) if rs else None}
+                    "mean_minutes_to_best": round(statistics.fmean([r["minutes_to_best"] for r in rs]), 1) if rs else None,
+                    "median_factor_at": {k: round(math.exp(statistics.median(xs)), 3)
+                                         for k in (5, 10, 25)
+                                         if (xs := [r["at"][k] for r in rs if r.get("at", {}).get(k) is not None])}}
     res = {"rows": rows, "by_variant": table}
     (out / "results.json").write_text(json.dumps(res, indent=2))
     return res
@@ -178,10 +190,11 @@ def results(out: Path) -> dict:
 
 def report(out: Path) -> str:
     res = results(out)
-    L = ["# MARBLE experiment report", "", "| variant | runs | median improvement (x) | mean log-improvement | mean $ | mean min to best |",
-         "|---|---|---|---|---|---|"]
+    L = ["# MARBLE experiment report", "", "| variant | runs | median improvement (x) | at 5 / 10 / 25 candidates | mean log-improvement | mean $ | mean min to best |",
+         "|---|---|---|---|---|---|---|"]
     for v, t in res["by_variant"].items():
-        L.append(f"| {v} | {t['runs']} | {t['median_factor']} | {t['mean_log_improvement']} | {t['mean_cost_usd']} | "
+        at = " / ".join(str(t.get("median_factor_at", {}).get(k, "-")) for k in (5, 10, 25))
+        L.append(f"| {v} | {t['runs']} | {t['median_factor']} | {at} | {t['mean_log_improvement']} | {t['mean_cost_usd']} | "
                  f"{t['mean_minutes_to_best']} |")
     L += ["", "| benchmark | variant | seed | baseline | best | improvement (x) | $ | nodes | stop |", "|---|---|---|---|---|---|---|---|---|"]
     for r in res["rows"]:
