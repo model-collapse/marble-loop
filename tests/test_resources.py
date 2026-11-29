@@ -52,7 +52,8 @@ def test_gpu_benchmark_without_gpu_is_rejected(tmp_path):
 @pytest.mark.parametrize("mut,msg", [
     (lambda d: d.update(schema_version=9), "schema_version"),
     (lambda d: d.update(slots=[]), "at least one slot"),
-    (lambda d: d["slots"][0].update(launcher="slurm"), "only launcher 'local'"),
+    (lambda d: d["slots"][0].update(launcher="slurm"), "launcher must be 'local' or 'template'"),
+    (lambda d: d["slots"][0].update(launcher="template", submit="srun hostname"), "needs `submit` containing"),
     (lambda d: d.update(run={"bogus": 1}), "unknown run setting"),
 ])
 def test_load_resources_validation(tmp_path, mut, msg):

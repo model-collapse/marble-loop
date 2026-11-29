@@ -35,6 +35,15 @@ class Slot:
     gpus: tuple[int, ...] = ()
     cpus: int = 1
     cpu_ids: tuple[int, ...] = ()  # optional CPU pinning (reduces timing noise)
+    # launcher "template": run jobs through user commands (ssh / Slurm srun / kubectl exec / ...).
+    # `submit` must run the job and block until it ends; placeholders: {cmd} (shell-quoted), {cmd_raw}, {cwd},
+    # {name} (unique job name), {timeout} / {timeout_min}, {env} (KEY=VAL ...), {gpus}, {cpus}.
+    # Optional `pre` / `post` (e.g. rsync to/from a remote host) and `cancel` (run on timeout / kill).
+    launcher: str = "local"
+    submit: str | None = None
+    pre: str | None = None
+    post: str | None = None
+    cancel: str | None = None
 
     def fits(self, r: Resources) -> bool:
         return len(self.gpus) >= r.gpu and self.cpus >= r.cpu
@@ -135,10 +144,19 @@ class JobResult:
         return asdict(self)
 
 
+def render_template(t: str, **v) -> str:
+    out = t
+    for k, val in v.items():
+        out = out.replace("{" + k + "}", str(val))
+    return out
+
+
 class JobHandle:
     def __init__(self, proc: subprocess.Popen, log_path: Path, slot: Slot, timeout: float,
-                 sample_interval: float, on_sample: Callable[["JobHandle", Sample], None] | None):
+                 sample_interval: float, on_sample: Callable[["JobHandle", Sample], None] | None,
+                 cancel_cmd: str | None = None, cwd: Path | None = None):
         self.proc = proc
+        self._cancel_cmd, self._cwd = cancel_cmd, cwd
         self.log_path = log_path
         self.slot = slot
         self.timeout = timeout
@@ -255,6 +273,12 @@ class JobHandle:
         self._done.set()
 
     def _kill_tree(self) -> None:
+        if self._cancel_cmd:   # template launcher: also cancel the remote / scheduled job (best effort)
+            try:
+                subprocess.run(["bash", "-c", self._cancel_cmd], cwd=str(self._cwd or "."), timeout=60,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                pass
         procs = self._tree()
         try:
             os.killpg(self.proc.pid, signal.SIGTERM)
@@ -318,7 +342,22 @@ class LocalLauncher:
         full_env = dict(os.environ)
         full_env.update(env or {})
         full_env.update(slot.env())
-        if slot.cpu_ids and shutil.which("taskset"):
+        cancel_cmd = None
+        if slot.launcher == "template":
+            self._job_n = getattr(self, "_job_n", 0) + 1
+            job_env = {**(env or {}), **{k: v for k, v in slot.env().items() if k != "MARBLE_SLOT"}}
+            vals = dict(cmd=shlex.quote(cmd), cmd_raw=cmd, cwd=shlex.quote(str(cwd)),
+                        name=f"marble-{slot.name}-{os.getpid()}-{self._job_n}", timeout=int(timeout),
+                        timeout_min=max(1, int(timeout // 60) + 1),
+                        env=" ".join(f"{k}={shlex.quote(str(v))}" for k, v in job_env.items()),
+                        gpus=",".join(map(str, slot.gpus)), cpus=slot.cpus)
+            submit = render_template(slot.submit, **vals)
+            parts = ([render_template(slot.pre, **vals)] if slot.pre else []) + [submit]
+            cmd = " && ".join(parts)
+            if slot.post:
+                cmd = f"{{ {cmd}; }}; rc=$?; {render_template(slot.post, **vals)}; exit $rc"
+            cancel_cmd = render_template(slot.cancel, **vals) if slot.cancel else None
+        elif slot.cpu_ids and shutil.which("taskset"):
             cmd = f"taskset -c {','.join(map(str, slot.cpu_ids))} bash -c {shlex.quote(cmd)}"
         log_path = Path(log_path)
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -330,7 +369,7 @@ class LocalLauncher:
             )
         finally:
             log_f.close()
-        return JobHandle(proc, log_path, slot, timeout, self.sample_interval, on_sample)
+        return JobHandle(proc, log_path, slot, timeout, self.sample_interval, on_sample, cancel_cmd=cancel_cmd, cwd=cwd)
 
     def run(self, cmd: str, *, cwd: Path, resources: Resources, timeout: float, log_path: Path,
             env: dict[str, str] | None = None,

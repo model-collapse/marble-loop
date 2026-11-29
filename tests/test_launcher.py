@@ -93,3 +93,25 @@ def test_default_slots_pinning():
         pytest.skip("needs >= 4 CPUs")
     slots = default_slots(gpus=[], cpu_slots=2, cpus_per_slot=2, pin=True)
     assert len(slots) == 2 and set(slots[0].cpu_ids).isdisjoint(slots[1].cpu_ids)
+
+
+def test_template_launcher_wraps_job_with_pre_submit_post(tmp_path):
+    slot = Slot("tmpl0", cpus=2, launcher="template",
+                pre="echo PRE {name} >> {cwd}/trace.txt",
+                submit="env {env} bash -c {cmd}",           # a blocking 'submit' (stands in for ssh / srun)
+                post="echo POST >> {cwd}/trace.txt")
+    lch = LocalLauncher([slot], sample_interval=0.1)
+    r = lch.run(f"{PY} -c \"import os; print('threads', os.environ['OMP_NUM_THREADS'])\"", cwd=tmp_path,
+                resources=Resources(), timeout=30, log_path=tmp_path / "log")
+    assert r.ok
+    assert "threads 2" in (tmp_path / "log").read_text()
+    trace = (tmp_path / "trace.txt").read_text().split()
+    assert trace[0] == "PRE" and trace[1].startswith("marble-tmpl0-") and trace[-1] == "POST"
+
+
+def test_template_launcher_cancels_on_timeout(tmp_path):
+    slot = Slot("tmpl1", launcher="template", submit="bash -c {cmd}", cancel="touch {cwd}/cancelled-{name}")
+    lch = LocalLauncher([slot], sample_interval=0.1)
+    r = lch.run("sleep 60", cwd=tmp_path, resources=Resources(), timeout=1.0, log_path=tmp_path / "log")
+    assert r.timed_out
+    assert list(tmp_path.glob("cancelled-marble-tmpl1-*"))     # the scheduler-side cancel ran

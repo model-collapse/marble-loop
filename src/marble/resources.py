@@ -8,8 +8,11 @@ resources.yaml (schema v1):
   schema_version: 1
   budget: {usd: 20, wall_hours: 2}
   models: {planner: ..., implementer: ..., ...}          # optional overrides
-  slots:                                                  # where evals run (launcher: local only in v1)
+  slots:                                                  # where evals run
     - {name: gpu0, launcher: local, gpus: [0], cpus: 24, cpu_ids: []}
+    - {name: slurm0, launcher: template, gpus: [0], cpus: 8,
+       submit: "srun --job-name={name} -G1 -c {cpus} --time={timeout_min} --chdir={cwd} bash -c {cmd}",
+       cancel: "scancel --name={name}"}
   run: {max_iterations: 20, repeats: 3, ...}              # optional RunConfig overrides
 """
 
@@ -222,10 +225,16 @@ def load_resources(path: Path) -> dict[str, Any]:
     if not slots:
         raise SpecError(f"{path}: at least one slot is required")
     for s in slots:
-        if s.get("launcher", "local") != "local":
-            raise SpecError(f"{path}: slot {s.get('name')}: only launcher 'local' is supported in v1")
         if not isinstance(s.get("name"), str):
             raise SpecError(f"{path}: every slot needs a name")
+        kind = s.get("launcher", "local")
+        if kind not in ("local", "template"):
+            raise SpecError(f"{path}: slot {s['name']}: launcher must be 'local' or 'template'")
+        if kind == "template":
+            sub = s.get("submit")
+            if not isinstance(sub, str) or not ("{cmd}" in sub or "{cmd_raw}" in sub):
+                raise SpecError(f"{path}: slot {s['name']}: template launcher needs `submit` containing {{cmd}} or "
+                                "{{cmd_raw}} (a command that runs the job and blocks until it ends)")
     unknown = set(data.get("run") or {}) - RUN_KEYS
     if unknown:
         raise SpecError(f"{path}: unknown run setting(s) {sorted(unknown)}")
@@ -234,7 +243,8 @@ def load_resources(path: Path) -> dict[str, Any]:
 
 def slots_from(data: dict) -> list[Slot]:
     return [Slot(name=s["name"], gpus=tuple(s.get("gpus") or ()), cpus=int(s.get("cpus") or 1),
-                 cpu_ids=tuple(s.get("cpu_ids") or ())) for s in data["slots"]]
+                 cpu_ids=tuple(s.get("cpu_ids") or ()), launcher=s.get("launcher", "local"), submit=s.get("submit"),
+                 pre=s.get("pre"), post=s.get("post"), cancel=s.get("cancel")) for s in data["slots"]]
 
 
 def apply_to_config(data: dict, cfg: RunConfig) -> RunConfig:
