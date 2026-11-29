@@ -180,7 +180,9 @@ def ablate(run_dir: Path, launcher: LocalLauncher, *, granularity: str = "step",
         root_dir = ws.export(root.sha, tmp / "root")
         log(f"ablate {run_dir.name}: {len(comps)} component(s) ({granularity}), {repeats} repeats each")
         m_best = _measure(spec, launcher, best_dir, out / "best", repeats, mode, manifest)
-        m_root = _measure(spec, launcher, root_dir, out / "root", repeats, mode, manifest)
+        # the unmodified baseline may only be measurable in a calibration-only mode (e.g. KernelBench 'reference')
+        calib = [m for m, c in spec.evaluate.items() if c.calibration_only]
+        m_root = _measure(spec, launcher, None, out / "root", repeats, calib[0] if calib else mode, manifest)
         log(f"  best  #{best.id}: {m_best.mean}   baseline: {m_root.mean}")
         rows = []
         for c in comps:
@@ -225,9 +227,10 @@ def report_md(res: dict) -> str:
         return f"×{e['factor']:.3f} [{e['ci95'][0]:.3f}, {e['ci95'][1]:.3f}]" + (" (noise)" if e["within_noise"] else "")
 
     t = res["total"]
+    g = lambda x: "-" if x is None else f"{x:.6g}"
     L = [f"# Ablation of the best solution: {res['benchmark']}", "",
          f"- run: `{res['run']}`, best node #{res['best_node']}, metric `{res['metric']}` ({res['direction']})",
-         f"- best {res['best']['mean']:.6g} vs baseline {res['baseline']['mean']:.6g}: total effect {f(t)}",
+         f"- best {g(res['best']['mean'])} vs baseline {g(res['baseline']['mean'])}: total effect {f(t)}",
          f"- {res['granularity']}-level components, {res['repeats']} repeats per measurement; 95% CIs", "",
          "| component | change | contribution (best vs best−c) | standalone (baseline+c vs baseline) |",
          "|---|---|---|---|"]
