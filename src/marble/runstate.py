@@ -120,7 +120,11 @@ class RunConfig:
     stagnation_n: int = 3               # n_s: re-open the root (draft) after this many candidates without a new best
     time_penalty_w: float = -0.07       # w in R = G * (t/L)^w
     seed: int = 0
-    lesson_test_every: int = 5          # every n-th iteration tests one unverified positive lesson (0 = off)          # agents may run the evaluator as a smoke test only if it is this fast    # re-plan once if the chosen idea is this similar to an earlier one
+    lesson_test_every: int = 5          # every n-th iteration tests one unverified positive lesson (0 = off)
+    tree_id: str = "t0"                 # this run's tree id (campaigns run several trees)
+    lesson_db: str | None = None        # shared lesson pool (campaigns); None = this run's tree.sqlite
+    lesson_sharing: str = "shared"      # shared | isolated | debug_only (campaigns)
+    campaign_dir: str | None = None     # set for trees of a campaign (shared stop control, diversity)          # agents may run the evaluator as a smoke test only if it is this fast    # re-plan once if the chosen idea is this similar to an earlier one
 
     @classmethod
     def from_dict(cls, d: dict) -> "RunConfig":

@@ -19,6 +19,9 @@ from .spec import SpecError, load_spec, validate_spec
 
 
 def _launcher(args) -> LocalLauncher:
+    if getattr(args, "resources", None):
+        from . import resources as R
+        return LocalLauncher(R.slots_from(R.load_resources(Path(args.resources))))
     gpus = None
     if args.gpus is not None:
         gpus = [] if args.gpus in ("", "none") else [int(g) for g in args.gpus.split(",")]
@@ -287,6 +290,8 @@ def cmd_run_resume(args) -> int:
 
 
 def _slot_args(args) -> list[str]:
+    if getattr(args, "resources", None):
+        return ["--resources", str(Path(args.resources).resolve())]
     a = []
     if args.gpus is not None:
         a += ["--gpus", args.gpus]
@@ -307,6 +312,66 @@ def _supervise(run_dir: Path, args) -> int:
 
 def cmd_run_supervise(args) -> int:
     return _supervise(Path(args.run), args)
+
+
+def cmd_campaign_start(args) -> int:
+    from . import campaign
+    from .launcher import detect_gpus
+    from .spec import load_spec as _ls
+
+    spec = _ls(args.benchmark)
+    validate_spec(spec)
+    needs_gpu = spec.mode(None).resources.gpu > 0
+    if needs_gpu:
+        gpus = [int(g) for g in args.gpus.split(",")] if args.gpus else detect_gpus()
+        if len(gpus) < args.trees:
+            raise SpecError(f"{args.trees} trees need {args.trees} GPUs; available: {gpus}")
+        ncpu = os.cpu_count() or 1
+        slots = [{"name": f"gpu{g}", "launcher": "local", "gpus": [g], "cpus": max(1, ncpu // args.trees), "cpu_ids": []}
+                 for g in gpus[:args.trees]]
+    else:
+        avail = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else list(range(os.cpu_count() or 1))
+        per = args.cpus_per_tree or max(1, len(avail) // args.trees)
+        if per * args.trees > len(avail):
+            raise SpecError(f"{args.trees} trees x {per} CPUs > {len(avail)} available")
+        slots = [{"name": f"cpu{k}", "launcher": "local", "gpus": [], "cpus": per, "cpu_ids": avail[k * per:(k + 1) * per]}
+                 for k in range(args.trees)]
+    from .runstate import RunConfig
+    base = RunConfig(benchmark=str(Path(args.benchmark).resolve()), budget_usd=args.budget_usd, wall_hours=args.hours,
+                     max_iterations=args.max_iters, goal=args.goal or "", constraints=list(args.constraint or []),
+                     target=args.target, lesson_sharing=args.sharing, inspector=args.inspector)
+    out = Path(args.out)
+    campaign.create(Path(args.benchmark), out, trees=args.trees, base=base, slots=slots)
+    meta = campaign.start(out)
+    print(f"✓ campaign {out}: {args.trees} trees on {', '.join(s['name'] for s in slots)}; "
+          f"${base.budget_usd / args.trees:.2f} per tree; sharing={args.sharing}; supervisors {list(meta['pids'].values())}")
+    if args.wait:
+        campaign.wait(out)
+        print(campaign.report(out))
+    return 0
+
+
+def cmd_campaign_status(args) -> int:
+    from . import campaign
+    print(json.dumps(campaign.status(Path(args.campaign)), indent=2, default=str))
+    return 0
+
+
+def cmd_campaign_stop(args) -> int:
+    from . import campaign
+    campaign.stop(Path(args.campaign))
+    print("stop requested for all trees (after their current iteration)")
+    return 0
+
+
+def cmd_campaign_report(args) -> int:
+    from . import campaign
+    for d in campaign.tree_dirs(Path(args.campaign)):
+        if (d / "tree.sqlite").exists():
+            from . import report as rep
+            rep.write_report(d)
+    print(campaign.report(Path(args.campaign)))
+    return 0
 
 
 def cmd_run_status(args) -> int:
@@ -411,6 +476,31 @@ def build_parser() -> argparse.ArgumentParser:
     rex.set_defaults(func=lambda a: print(json.dumps(__import__("marble.replay", fromlist=["export"]).export(
         Path(a.run), Path(a.out)), indent=2)) or 0)
 
+    cp = sub.add_parser("campaign", help="several search trees in parallel sharing one lesson pool").add_subparsers(
+        dest="campaign_cmd", required=True)
+    cs = cp.add_parser("start", help="create and launch a campaign")
+    cs.add_argument("benchmark")
+    cs.add_argument("--out", required=True)
+    cs.add_argument("--trees", type=int, default=2)
+    cs.add_argument("--gpus", help="GPU ids to use (one per tree); default: all detected")
+    cs.add_argument("--cpus-per-tree", type=int, help="CPU benchmarks: pinned CPUs per tree")
+    cs.add_argument("--budget-usd", type=float, default=20.0, help="total budget, split evenly across trees")
+    cs.add_argument("--hours", type=float, default=2.0)
+    cs.add_argument("--max-iters", type=int, default=20, help="per tree")
+    cs.add_argument("--sharing", choices=["shared", "isolated", "debug_only"], default="shared")
+    cs.add_argument("--inspector", choices=["llm", "rule", "off"], default="llm")
+    cs.add_argument("--goal")
+    cs.add_argument("--constraint", action="append")
+    cs.add_argument("--target", type=float)
+    cs.add_argument("--wait", action="store_true", help="block until all trees stop, then print the report")
+    cs.set_defaults(func=cmd_campaign_start)
+    for name, fn, hlp in (("status", cmd_campaign_status, "per-tree status, best overall, lesson pool"),
+                          ("stop", cmd_campaign_stop, "stop all trees after their current iteration"),
+                          ("report", cmd_campaign_report, "rebuild per-tree and campaign reports")):
+        x = cp.add_parser(name, help=hlp)
+        x.add_argument("campaign")
+        x.set_defaults(func=fn)
+
     run = sub.add_parser("run", help="automated research runs").add_subparsers(dest="run_cmd", required=True)
 
     def slots(sp):
@@ -463,6 +553,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rr = run.add_parser("resume", help="continue a stopped run (same config)")
     rr.add_argument("run")
+    rr.add_argument("--resources", help="resources.yaml with the slots to use")
     rr.add_argument("--budget-usd", type=float, help="new total budget (default: unchanged)")
     rr.add_argument("--max-iters", type=int, help="new total iteration limit")
     rr.add_argument("--hours", type=float, help="wall-clock limit for this session")
@@ -472,6 +563,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sv = run.add_parser("supervise", help="(re)start a run's controller and restart it on crash/hang")
     sv.add_argument("run")
+    sv.add_argument("--resources", help="resources.yaml with the slots to use")
     sup_opts(sv)
     slots(sv)
     sv.set_defaults(func=cmd_run_supervise)

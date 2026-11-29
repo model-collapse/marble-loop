@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .inspector import IncidentLog
-from .lessons import LessonStore
+from .lessons import LessonStore, open_store
 from .runstate import Node, RunState
 
 
@@ -88,7 +88,7 @@ def node_detail(run_dir: Path, nid: int) -> dict[str, Any]:
     d = Path(run_dir) / "nodes" / f"{nid:04d}"
     verdicts = [e for e in st.events() if e["type"] == "verdict" and e["node"] == nid]
     evals = [e for e in st.events() if e["type"] == "eval" and e["node"] == nid]
-    lessons = [l for l in LessonStore(st.db).all() if l["node"] == nid]
+    lessons = [l for l in open_store(run_dir).all() if l["node"] == nid and (l.get("origin_tree") or "t0") == st.load_config().tree_id]
     out = {k: getattr(n, k) for k in ("id", "parent", "kind", "status", "eval_status", "score", "score_std",
                                        "full_score", "full_status", "family", "summary", "error", "is_best",
                                        "improved", "cost_usd")}
@@ -139,7 +139,7 @@ def build_report(run_dir: Path, score_key: str | None = None, stop: str | None =
         return f"# MARBLE run report\n\n(no nodes yet in {run_dir})\n"
     ev = st.events()
     root, best = nodes[0], st.best()
-    lessons = LessonStore(st.db)
+    lessons = open_store(run_dir)
     incs = IncidentLog(run_dir).all()
     stop = stop or next((e.get("reason") for e in reversed(ev) if e["type"] == "run_stopped"), None)
     t0, t1 = ev[0]["t"], ev[-1]["t"]

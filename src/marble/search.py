@@ -90,7 +90,8 @@ class Controller:
         self.t_start = time.monotonic()
         self.manifest_path = self.dir / "protected_manifest.json"
         self.incidents = insp.IncidentLog(self.dir, self.state.event)
-        self.lessons = LessonStore(self.state.db, self.state.event)
+        from .lessons import open_store
+        self.lessons = open_store(self.dir, self.state.event)
         self._lesson_test: dict | None = None
         self._last_watches: list[insp.JobWatch] = []
         if self.cfg.inspector == "llm":
@@ -346,6 +347,9 @@ class Controller:
             if self.target_reached():
                 b = self.state.best()
                 stop = f"target reached: {self.spec.score.key} = {self._best_value(b):.6g} (target {self.cfg.target:g})"
+                if self.cfg.campaign_dir:
+                    from . import campaign
+                    campaign.stop(Path(self.cfg.campaign_dir), reason=f"tree {self.cfg.tree_id}: {stop}")
             elif it >= self.cfg.max_iterations:
                 stop = f"iteration limit ({self.cfg.max_iterations})"
             elif self.elapsed_h() >= self.cfg.wall_hours:
@@ -431,6 +435,12 @@ class Controller:
         if getattr(self, "_force_draft", False):
             self._force_draft = False
             return self.state.nodes()[0], "draft"
+        if self._diversity_check():
+            self._diverge = True
+            self.incidents.add(insp.Incident("diversity", None, f"tree {self.cfg.tree_id}: last 3 candidates only "
+                                             "repeat approach families of an older tree; drafting a new family",
+                                             action="explore"))
+            return self.state.nodes()[0], "draft"
         done = sum(1 for n in self.state.nodes() if n.kind != "root" and n.finished)
         every = self.cfg.lesson_test_every
         if every and done and done % every == every - 1:
@@ -451,6 +461,25 @@ class Controller:
     def _families(self) -> dict[int, str]:
         return {n.id: n.family for n in self.state.nodes() if n.family}
 
+    # ------------------------------------------------------------------ campaign (parallel trees)
+    def _sibling_families(self) -> dict[str, set[str]]:
+        if not self.cfg.campaign_dir:
+            return {}
+        from .campaign import other_tree_families
+        return other_tree_families(Path(self.cfg.campaign_dir), self.cfg.tree_id)
+
+    def _diversity_check(self) -> bool:
+        """True if this tree's recent work only repeats families of an older tree (force a new family)."""
+        if not self.cfg.campaign_dir or self.cfg.tree_id == "t0":
+            return False
+        mine = [n for n in self.state.nodes() if n.kind != "root" and n.finished and n.family]
+        recent = mine[-3:]
+        if len(recent) < 3:
+            return False
+        k = int(self.cfg.tree_id[1:]) if self.cfg.tree_id[1:].isdigit() else 0
+        older = set().union(*[f for t, f in self._sibling_families().items() if t[1:].isdigit() and int(t[1:]) < k] or [set()])
+        return all(n.family in older for n in recent)
+
     def directive(self, parent: Node, action: str, node: Node) -> str:
         if action == "lesson_test" and self._lesson_test:
             self.state.event("lesson_test", node=node.id, lesson=self._lesson_test["id"])
@@ -459,8 +488,18 @@ class Controller:
         if action != "draft":
             return roles.improve_directive(f"node #{parent.id}", stats, self._plateau_note(parent))
         fam = policy.choose_family(stats, random.Random(self.cfg.seed * 7919 + node.id))
-        self.state.event("draft_family", node=node.id, family=fam, stats=stats)
-        return roles.draft_directive(fam, stats)
+        sib = self._sibling_families()
+        taken = sorted(set().union(*sib.values())) if sib else []
+        first_draft = not any(n.kind == "draft" and n.id != node.id for n in self.state.nodes())
+        if taken and (first_draft or getattr(self, "_diverge", False) or fam in taken):
+            fam = None   # must open a direction no parallel tree is exploring
+        self._diverge = False
+        self.state.event("draft_family", node=node.id, family=fam, stats=stats, sibling_families=taken)
+        d = roles.draft_directive(fam, stats)
+        if taken:
+            d += (f" Parallel trees in this campaign already explore: {', '.join(repr(t) for t in taken)}."
+                  + (" Choose a family that is NOT in that list." if fam is None else ""))
+        return d
 
     def iteration(self, parent: Node, action: str = "improve") -> bool:
         node = self.state.new_node(parent.id, action)

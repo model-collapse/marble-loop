@@ -21,7 +21,7 @@ from typing import Any, Callable
 from . import __version__
 from . import report as rep
 from .inspector import IncidentLog
-from .lessons import SHOWN, LessonStore
+from .lessons import SHOWN, LessonStore, open_store
 from .runstate import RunState
 
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -85,10 +85,9 @@ class Tools:
         return {"from": base.id, "to": n.id, "diff": ws.diff(base.sha, n.sha, max_chars=int(max_chars))}
 
     def marble_lessons(self, run: str, include_hidden: bool = False) -> Any:
-        st = RunState(self._run(run))
-        ls = LessonStore(st.db).all(None if include_hidden else SHOWN)
+        ls = open_store(self._run(run)).all(None if include_hidden else SHOWN)
         return [{k: l[k] for k in ("id", "type", "status", "title", "claim", "applies_when", "scope", "node",
-                                   "citations", "tests", "occurrences")}
+                                   "citations", "tests", "occurrences", "origin_tree", "exposed_to")}
                 | {"trust": round(l["trust_a"] / (l["trust_a"] + l["trust_b"]), 3)} for l in ls]
 
     def marble_incidents(self, run: str) -> Any:
