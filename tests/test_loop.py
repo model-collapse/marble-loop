@@ -144,7 +144,7 @@ def test_loop_reverts_non_editable_and_debugs(tmp_path, launcher, toy_fit_copy, 
 def test_budget_stops_run(tmp_path, launcher, toy_fit_copy, monkeypatch):
     monkeypatch.setattr(search, "run_agent", FakeAgent([(POLY_MODEL, {})] * 5))
     ctl = _controller(tmp_path, toy_fit_copy, launcher, max_iterations=5)
-    ctl.cfg.budget_usd = 0.52   # one iteration costs $0.04; stop when < $0.50 remains
+    ctl.cfg.budget_usd = 0.13   # one iteration costs $0.04; stop when < $0.10 remains
     ctl.state.save_config(ctl.cfg)
     ctl.run()
     stops = [e for e in ctl.state.events() if e["type"] == "run_stopped"]
