@@ -10,6 +10,11 @@ with the AlgoTune venv, and prints the official speedup plus the leaderboard ent
 reports/agent_summary.json. Note: published entries were measured on AlgoTune's hardware; the official
 speedup here is measured on this machine (both are ratios against the reference on the same machine).
 Requires the AlgoTune harness patch in benchmarks/patches/ on current package versions.
+
+SANITY CHECK (on by default): AlgoTune's evaluator is first run on a deliberately slow probe solver
+(reference + 0.3 s per call). If it does not report clearly < 1x, the evaluator is not timing submitted
+solvers in this setup and no number is reported. On our 2026-11 setup this check FAILED (the probe scored
+0.9992x; every solver scored ~1.0x), so this tool currently refuses to report; see DESIGN.md §12.7.
 """
 from __future__ import annotations
 
@@ -39,17 +44,53 @@ def best_solver_dir(run: Path) -> tuple[Path, str]:
     return out / "best", m.group(1)
 
 
+PROBE = """import time
+from AlgoTuneTasks.{task}.{task} import {cls} as _Ref
+
+
+class Solver:
+    def solve(self, problem, **kwargs):
+        time.sleep(0.3)
+        return _Ref().solve(problem)
+"""
+
+
+def probe_ok(root: Path, task: str, timeout: float) -> bool:
+    impl = (root / "AlgoTuneTasks" / task / f"{task}.py").read_text()
+    m = re.search(r'@register_task\(\s*["\']' + re.escape(task) + r'["\']\s*\)\s*\nclass\s+(\w+)', impl)
+    label = "MARBLE probe slow"
+    d = root / "results" / label / task
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "solver.py").write_text(PROBE.format(task=task, cls=m.group(1)))
+    out = root / "reports" / "evaluate_summary_MARBLE_probe.json"
+    env = dict(os.environ, PATH=f"{root / '.venv' / 'bin'}:{os.environ['PATH']}")
+    print("sanity check: evaluating a deliberately slow probe solver with AlgoTune's evaluator …", flush=True)
+    subprocess.run([str(root / ".venv" / "bin" / "python"), "scripts/evaluate_results.py", "--models", label,
+                    "--tasks", task, "--output", str(out)], cwd=root, env=env, capture_output=True, timeout=timeout)
+    try:
+        sp = float(json.loads(out.read_text())[task][label]["final_speedup"])
+    except Exception:
+        return False
+    print(f"  probe speedup: {sp:.4f}x (must be clearly below 1x)")
+    return sp < 0.8
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run")
     ap.add_argument("--algotune", default=os.environ.get("ALGOTUNE_ROOT"))
     ap.add_argument("--label")
     ap.add_argument("--timeout", type=float, default=7200)
+    ap.add_argument("--skip-probe", action="store_true", help="skip the evaluator sanity check (not recommended)")
     a = ap.parse_args()
     if not a.algotune:
         ap.error("set --algotune or ALGOTUNE_ROOT")
     root, run = Path(a.algotune).resolve(), Path(a.run).resolve()
     src, task = best_solver_dir(run)
+    if not a.skip_probe and not probe_ok(root, task, a.timeout):
+        print("✗ AlgoTune's evaluator did not detect a deliberately slow solver (probe ~1x): it is not timing submitted "
+              "solvers in this setup. Refusing to report an 'official' number. See DESIGN.md §12.7.")
+        return 2
     label = a.label or f"MARBLE {run.name}"
     dest = root / "results" / label / task
     if dest.exists():

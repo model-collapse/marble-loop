@@ -530,7 +530,7 @@ runs/<run-id>/
 | M2 ✅ (2026-11-14) | Inspector: expectations, rule detectors, LLM investigation; Supervisor; fault-injection suite green — see §12.3 |
 | M3 ✅ (2026-11-14) | Budget-aware MCTS + lesson lifecycle + citations; resource planner + `resources.yaml` — see §12.4 (template launcher and parallel trees moved to M5) |
 | M4 ✅ (2026-11-14) | Plugin (skill, MCP, hooks), report, docs; record/replay CI — see §12.5 |
-| M5 | Real-benchmark runs + ablations; public release |
+| M5 (2026-11-29) | Campaigns, template launcher, ablation harness, AlgoTune loader fix — see §12.7; ablation runs pending approval |
 
 ### 12.1 M0 status and carry-overs
 Done: `src/marble/{spec,cleanroom,launcher,evaluate,calibrate,cli}.py`; 55 tests; adapters + generators;
@@ -660,7 +660,28 @@ The run also exposed a G2 false positive ("weight prepacking can be cached acros
 rejects caching across evaluations/runs/trials and caching of results/outputs/answers, not caching of weights
 or compiled kernels across calls.
 
-Not yet: context fingerprints for stale negative lessons and explicit revival probes (§5.5.11 (6)(7));
+Not yet: context fingerprints for stale negative lessons and explicit revival probes (
+
+### 12.7 M5 status (2026-11-29)
+Done: campaigns (`marble campaign`, shared lesson pool with per-tree visibility, canaries, quotas, kill
+switch, diversity guard, campaign-wide stop on target), template launcher (ssh / Slurm / Kubernetes,
+docs/resources.md), ablation harness (`marble experiment run|report`, dry-run cost), AlgoTune adapter now
+loads candidates with AlgoTune's own loader, shell-quoted path placeholders. 151 tests.
+
+Live: 3-tree LayerNorm campaign (A10G, 6 iterations per tree, $3.78): best 4.87x (single tree earlier: 4.88x,
+$1.07; the problem plateaus near memory bandwidth). Cross-tree: 17/40 citations were foreign lessons; canary
+tests confirmed 1 and refuted 2 lessons before any third tree saw them.
+
+**Finding: MARBLE's AlgoTune harness differed from AlgoTune's.** An ODE solver scored 800x in MARBLE but
+used numba(cache=True), which only works when the solver directory is importable; AlgoTune's loader does not
+make it importable, so the solver silently fell back to pure Python there. MARBLE now loads candidates with
+AlgoTune's `load_solver_module` + fresh-Solver-per-call wrapper (that solver: ~270-280x).
+
+**Finding: AlgoTune's `evaluate_results.py` does not time submitted solvers in our setup.** A probe solver
+that sleeps 0.3 s per call scored 0.9992x; every variant scored ~1.0x (0.9957, 1.0012, 0.9970), including a
+published model's solver. Root cause not identified (installation vs upstream). `official_eval.py` therefore
+runs that probe first and refuses to report when it fails. No AlgoTune leaderboard comparison is claimed.
+§5.5.11 (6)(7));
 cross-run memory of families. Tests: tests/test_explore.py.
 
 ---
