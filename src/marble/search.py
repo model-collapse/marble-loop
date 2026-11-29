@@ -370,7 +370,8 @@ class Controller:
                 else:
                     stop = (f"no progress in {no_improve} iterations after {len(drafted)} approach families "
                             f"({', '.join(sorted(drafted))})")
-            elif self.remaining_usd() < 0.5:
+            elif self.remaining_usd() < 0.1:
+                # small floor; the pace rule below stops when the rest cannot pay for a typical iteration
                 stop = f"budget nearly exhausted (${self.remaining_usd():.2f} left)"
             elif usd_it and self.remaining_usd() < 0.8 * usd_it:
                 stop = f"budget pace: ${self.remaining_usd():.2f} left < typical iteration ${usd_it:.2f}"

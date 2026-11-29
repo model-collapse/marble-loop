@@ -681,6 +681,20 @@ AlgoTune's `load_solver_module` + fresh-Solver-per-call wrapper (that solver: ~2
 that sleeps 0.3 s per call scored 0.9992x; every variant scored ~1.0x (0.9957, 1.0012, 0.9970), including a
 published model's solver. Root cause not identified (installation vs upstream). `official_eval.py` therefore
 runs that probe first and refuses to report when it fails. No AlgoTune leaderboard comparison is claimed.
+
+**Ablation ablation-m5 (2026-11-29; 48 runs, $48.96; report: experiments/ablation-m5-results.md).**
+6 benchmarks x {full, greedy, no_lessons, no_time_penalty} x 2 seeds, $1.50 / at most 8 iterations per run.
+Result: **no component showed a measurable benefit at this run length.** Paired differences in
+log-improvement (full minus variant): greedy -0.06 (sd 0.35), no_lessons -0.20 (sd 0.52), no_time_penalty
+-0.03 (sd 0.22); win/loss counts balanced. Why this is not (yet) evidence against the components:
+- runs were short: mean 5.2 iterations (most stopped on budget); MCTS and greedy make the same first moves
+  (draft, improve), lessons barely accumulate, the first scheduled lesson test is at iteration 5;
+- seed noise is large on AlgoTune (ode_brusselator, same variant: 354x vs 1134x);
+- two benchmarks are at a ceiling for every variant (GELU ~8.9x, LayerNorm ~4.9x).
+What it does show: at ~5 iterations, plain greedy search with no memory is as good as full MARBLE, so the
+extra machinery must justify itself on longer runs. Fix from this run: the fixed $0.50 stop floor wasted
+up to a third of small budgets; the floor is now $0.10 (the pace rule handles the rest).
+Next ablation should be long (>= 25 iterations), on benchmarks with headroom only, with >= 3 seeds.
 §5.5.11 (6)(7));
 cross-run memory of families. Tests: tests/test_explore.py.
 
