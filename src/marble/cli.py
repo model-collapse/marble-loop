@@ -374,6 +374,26 @@ def cmd_campaign_report(args) -> int:
     return 0
 
 
+def cmd_experiment_run(args) -> int:
+    from . import experiment
+    p = experiment.plan(Path(args.experiment))
+    print(f"{p['runs']} runs (benchmark x variant x seed), at most ${p['max_cost_usd']} "
+          f"(${p['per_run_budget_usd']} and {p['per_run_hours']} h per run)")
+    if args.dry_run:
+        for c in p["cells"]:
+            print("  ", c["id"])
+        return 0
+    experiment.run(Path(args.experiment), Path(args.out))
+    print(experiment.report(Path(args.out)))
+    return 0
+
+
+def cmd_experiment_report(args) -> int:
+    from . import experiment
+    print(experiment.report(Path(args.out)))
+    return 0
+
+
 def cmd_run_status(args) -> int:
     from .runstate import RunState
 
@@ -500,6 +520,17 @@ def build_parser() -> argparse.ArgumentParser:
         x = cp.add_parser(name, help=hlp)
         x.add_argument("campaign")
         x.set_defaults(func=fn)
+
+    ex = sub.add_parser("experiment", help="ablations: (benchmark x variant x seed) run matrices").add_subparsers(
+        dest="exp_cmd", required=True)
+    er = ex.add_parser("run", help="run an experiment matrix in parallel on the slots")
+    er.add_argument("experiment", help="experiment.yaml")
+    er.add_argument("--out", required=True)
+    er.add_argument("--dry-run", action="store_true", help="print the matrix and the worst-case cost, run nothing")
+    er.set_defaults(func=cmd_experiment_run)
+    erp = ex.add_parser("report", help="aggregate results of an experiment directory")
+    erp.add_argument("out")
+    erp.set_defaults(func=cmd_experiment_report)
 
     run = sub.add_parser("run", help="automated research runs").add_subparsers(dest="run_cmd", required=True)
 

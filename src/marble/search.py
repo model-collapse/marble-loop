@@ -268,6 +268,8 @@ class Controller:
         return ""
 
     def lessons_text(self, query: str = "", types: tuple[str, ...] | None = None) -> str:
+        if not self.cfg.lessons:
+            return "(lessons disabled for this run)"
         return self.lessons.format(self.lessons.for_prompt(query, self.cfg.lessons_in_prompt, types))
 
     def smoke_cmd(self) -> str | None:
@@ -443,7 +445,7 @@ class Controller:
             return self.state.nodes()[0], "draft"
         done = sum(1 for n in self.state.nodes() if n.kind != "root" and n.finished)
         every = self.cfg.lesson_test_every
-        if every and done and done % every == every - 1:
+        if self.cfg.lessons and every and done and done % every == every - 1:
             best = self.state.best()
             cand = self.lessons.test_candidate(exclude_nodes=self._lineage(best))
             if cand is not None:
@@ -703,6 +705,8 @@ class Controller:
 
     def reflect(self, parent: Node, node: Node, plan: dict, outcome: str, gain: float = 0.0,
                 threshold: float = 0.0) -> None:
+        if not self.cfg.lessons:
+            return
         child = self.state.get(node.id)
         diff = self.ws.diff(parent.sha, child.sha) if child.sha and parent.sha and child.sha != parent.sha else "(no change)"
         brief = lambda n: {"id": n.id, "score": n.score, "score_std": n.score_std, "eval_status": n.eval_status,

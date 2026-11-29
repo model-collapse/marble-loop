@@ -121,6 +121,7 @@ class RunConfig:
     time_penalty_w: float = -0.07       # w in R = G * (t/L)^w
     seed: int = 0
     lesson_test_every: int = 5          # every n-th iteration tests one unverified positive lesson (0 = off)
+    lessons: bool = True                # False = no reflector, no lessons in prompts (ablation)
     tree_id: str = "t0"                 # this run's tree id (campaigns run several trees)
     lesson_db: str | None = None        # shared lesson pool (campaigns); None = this run's tree.sqlite
     lesson_sharing: str = "shared"      # shared | isolated | debug_only (campaigns)
