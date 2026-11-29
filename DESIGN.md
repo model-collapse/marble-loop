@@ -695,6 +695,17 @@ What it does show: at ~5 iterations, plain greedy search with no memory is as go
 extra machinery must justify itself on longer runs. Fix from this run: the fixed $0.50 stop floor wasted
 up to a third of small budgets; the floor is now $0.10 (the pace rule handles the rest).
 Next ablation should be long (>= 25 iterations), on benchmarks with headroom only, with >= 3 seeds.
+
+**Ablation ablation-long (2026-11-29; 16 runs, $77.82; experiments/ablation-long-results.md).**
+full vs greedy on AlgoTune ode_brusselator and pagerank, 4 seeds, <= 25 iterations / $5 per run (mean 19.3
+iterations, mostly budget-limited). Paired full - greedy in log-improvement: after 5 candidates -0.23 (se 0.08),
+after 10 -0.47 (se 0.16) — **greedy significantly ahead early**; final -0.24, 95% CI [-0.78, +0.30] —
+inconclusive, leaning greedy. pagerank: greedy found the fused compiled power iteration (65-80x) in 3/4 seeds,
+full in 1/4; ode_brusselator: full median higher (866x vs 582x) but within seed spread. Equal cost.
+Reading: at ~20 iterations the exploration machinery (root drafts, early branching, lesson tests every 5th
+iteration, diversity forcing) costs iterations that greedy spends on its best node. Not tested: campaigns,
+much longer runs, problems where greedy gets stuck (exploration found Strassen on the GEMM). Agent cost per
+iteration grows with run length (~$0.25 here vs ~$0.17 in short runs): prompts carry more history/lessons.
 §5.5.11 (6)(7));
 cross-run memory of families. Tests: tests/test_explore.py.
 
