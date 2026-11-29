@@ -394,6 +394,15 @@ def cmd_experiment_report(args) -> int:
     return 0
 
 
+def cmd_research_ablate(args) -> int:
+    from . import ablate
+    res = ablate.ablate(Path(args.run), _launcher(args), granularity=args.granularity, repeats=args.repeats,
+                        mode=args.mode, out=Path(args.out) if args.out else None)
+    print()
+    print(ablate.report_md(res))
+    return 0
+
+
 def cmd_run_status(args) -> int:
     from .runstate import RunState
 
@@ -531,6 +540,20 @@ def build_parser() -> argparse.ArgumentParser:
     erp = ex.add_parser("report", help="aggregate results of an experiment directory")
     erp.add_argument("out")
     erp.set_defaults(func=cmd_experiment_report)
+
+    rsh = sub.add_parser("research", help="research layer: analyse what runs found").add_subparsers(
+        dest="research_cmd", required=True)
+    ab = rsh.add_parser("ablate", help="which changes in a run's best solution matter, and how much")
+    ab.add_argument("run")
+    ab.add_argument("--granularity", choices=["step", "hunk"], default="step")
+    ab.add_argument("--repeats", type=int, default=3)
+    ab.add_argument("--mode", help="eval mode (default: the benchmark's default)")
+    ab.add_argument("--out")
+    ab.add_argument("--gpus", help="comma-separated GPU ids, or 'none'")
+    ab.add_argument("--cpu-slots", type=int, default=1)
+    ab.add_argument("--cpus-per-slot", type=int)
+    ab.add_argument("--pin", action="store_true")
+    ab.set_defaults(func=cmd_research_ablate)
 
     run = sub.add_parser("run", help="automated research runs").add_subparsers(dest="run_cmd", required=True)
 
