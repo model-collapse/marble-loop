@@ -5,6 +5,8 @@ Protected file: copied into each generated task as eval/at_eval.py.
 Design (integrity):
   * The driver never imports candidate code. Each timed run happens in a fresh *worker* process:
     one for the reference `Task.solve`, one for the candidate `Solver.solve`, interleaved.
+  * Candidates are loaded with AlgoTune's own solver loader and called through its fresh-Solver-per-call
+    wrapper, so import and constructor semantics match the official harness.
   * Within a worker, every problem is timed exactly once (after a warm-up on a *train* problem),
     so memoising answers across calls cannot inflate the score.
   * Candidate solutions are sent back as JSON (AlgoTune's DatasetEncoder) and verified with
@@ -70,14 +72,17 @@ def worker(a):
         t = task_instance(a.root, a.task)
         solve = t.solve
     else:
+        # Load the candidate exactly like AlgoTune's own harness does (its loader: file-stem module name, cwd =
+        # code dir, solver dir NOT on sys.path; a fresh Solver() per call, so __init__ is timed). MARBLE's
+        # earlier loader put the solver dir on sys.path, which let e.g. numba(cache=True) work here while it
+        # silently fell back to pure Python under AlgoTune's harness.
         add_root(a.root)
-        sol_dir = os.path.dirname(os.path.abspath(a.solver))
-        sys.path.insert(0, sol_dir)
-        spec = importlib.util.spec_from_file_location("solver", a.solver)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        s = mod.Solver()
-        solve = s.solve
+        from pathlib import Path as _P
+
+        from AlgoTuner.utils.solver_loader import get_fresh_solve_callable, load_solver_module
+        sol = _P(a.solver).resolve()
+        mod = load_solver_module(sol.parent, solver_filename=sol.name)
+        solve = get_fresh_solve_callable(mod)
     solve(copy.deepcopy(warm))  # warm-up: imports, JIT, caches of *other* inputs only
     times, sols, errors = [], [], []
     for p in problems:

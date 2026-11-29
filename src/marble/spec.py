@@ -364,6 +364,12 @@ def _check_placeholders(s: str, where: str) -> None:
             raise SpecError(f"{where}: unknown placeholder {{{name}}}; allowed: {sorted(_ALLOWED_PLACEHOLDERS)}")
 
 
+def render_cmd(template: str, **values: Any) -> str:
+    """Like render(), for shell commands: path values are shell-quoted (paths may contain spaces)."""
+    import shlex
+    return render(template, **{k: shlex.quote(str(v)) for k, v in values.items()})
+
+
 def render(template: str, **values: Any) -> str:
     """Fill {out}/{workdir}/{bench_dir}; '{{' and '}}' become literal braces."""
     out = re.sub(

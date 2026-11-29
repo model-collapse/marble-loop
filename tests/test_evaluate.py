@@ -144,3 +144,9 @@ def test_default_mode_cannot_be_calibration_only(tmp_path):
     y.write_text(y.read_text() + "default_mode: reference\n")
     with pytest.raises(SpecError, match="calibration_only"):
         load_spec(bench)
+
+
+def test_paths_with_spaces(tmp_path, launcher):
+    spec = load_spec(make_bench(tmp_path / "dir with spaces", OK_EVAL))
+    r = run_eval(spec, launcher=launcher, out_dir=tmp_path / "out dir" / "ev")
+    assert r.status == "ok" and r.score == 1.0

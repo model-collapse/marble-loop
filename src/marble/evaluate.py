@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from .cleanroom import IntegrityError, prepare_cleanroom, protected_manifest
 from .launcher import JobHandle, LocalLauncher, Sample
-from .spec import BenchmarkSpec, SpecError, render
+from .spec import BenchmarkSpec, SpecError, render, render_cmd
 
 STATUSES = ("ok", "incorrect", "failed", "timeout", "cancelled", "invalid_output", "integrity_error")
 
@@ -132,7 +132,7 @@ def run_eval(
 
     try:
         values = {"out": eval_out, "workdir": room.path, "bench_dir": spec.bench_dir}
-        cmd = render(cmd_spec.cmd, **values)
+        cmd = render_cmd(cmd_spec.cmd, **values)
         env = {k: render(v, **values) for k, v in spec.env.items()}
         job = launcher.run(
             cmd, cwd=room.path, resources=cmd_spec.resources, timeout=cmd_spec.timeout,
@@ -267,7 +267,7 @@ def run_tool(
     try:
         values = {"out": out_dir / "out", "workdir": room.path, "bench_dir": spec.bench_dir}
         env = {k: render(v, **values) for k, v in spec.env.items()}
-        job = launcher.run(render(tool.cmd, **values), cwd=room.path, resources=tool.resources,
+        job = launcher.run(render_cmd(tool.cmd, **values), cwd=room.path, resources=tool.resources,
                            timeout=min(tool.timeout, timeout or tool.timeout), log_path=out_dir / "tool.log", env=env)
         text = (out_dir / "tool.log").read_text(errors="replace")
         if len(text) > max_chars:  # keep head and tail: summaries are usually at the end
