@@ -27,6 +27,7 @@ from typing import Callable
 import random
 
 from . import inspector as insp
+from . import ledger as fledger
 from . import policy
 from . import report
 from . import roles
@@ -238,7 +239,9 @@ class Controller:
             s = f"{n.score:.6g}" if n.score is not None else "-"
             verdict = self._outcome(n)
             full = f" full={_full(n)}" if n.full_status else ""
-            rows.append(f"#{n.id} (from #{n.parent}) {n.kind:<7} {n.eval_status or '-':<14} score={s:<12}{full} {verdict:<9} {idea}")
+            impl = (f"  | implementer: {' '.join((n.summary or '').split())[:200]}"
+                    if n.status == "no_change" and n.summary else "")
+            rows.append(f"#{n.id} (from #{n.parent}) {n.kind:<7} {n.eval_status or '-':<14} score={s:<12}{full} {verdict:<9} {idea}{impl}")
         return "\n".join(rows) or "(none yet)"
 
     def _outcome(self, n: Node) -> str:
@@ -248,8 +251,9 @@ class Controller:
         if n.is_best:
             return "BEST"
         if n.status in policy.IMPL_FAILURE:
-            why = {"buggy": "bug/crash", "aborted": "agent failure", "no_change": "no change made",
-                   "duplicate": "duplicate code"}[n.status]
+            if n.status == "no_change":
+                return "no change made (the implementer's reason/measurements follow)"
+            why = {"buggy": "bug/crash", "aborted": "agent failure", "duplicate": "duplicate code"}[n.status]
             return f"failed: implementation ({why}; idea untested)"
         if n.improved:
             return "improved on parent"
@@ -259,6 +263,26 @@ class Controller:
         if causes & {"B_untuned", "A_not_applied_or_buggy", "C_interaction"}:
             return "no gain: likely implementation/tuning"
         return "no gain"
+
+    def ledger(self) -> dict[str, fledger.FamilyRecord]:
+        causes = {}
+        for l in self.lessons.all():
+            if l.get("node") is not None and l.get("cause") and l.get("origin_tree", self.cfg.tree_id) == self.cfg.tree_id:
+                causes.setdefault(l["node"], l["cause"])
+        return fledger.build(self.state.nodes(), self._families(), causes, self.spec.score.direction)
+
+    def _plateau_reason(self, parent: Node) -> str:
+        """Why the search counts as plateaued at `parent` ('' if it does not)."""
+        done = [n for n in self.state.nodes() if n.kind != "root" and n.finished]
+        recent = done[-self.cfg.stagnation_n:]
+        if len(recent) == self.cfg.stagnation_n and not any(n.is_best or n.improved for n in recent):
+            return (f"The last {self.cfg.stagnation_n} candidates (#{', #'.join(str(n.id) for n in recent)}) made no "
+                    "progress.")
+        if self.cfg.family_ledger and parent.family:
+            rec = self.ledger().get(parent.family)
+            if rec is not None and rec.status == "saturated":
+                return f"The family of the current best ('{parent.family}') is saturated: {rec.reason()}."
+        return ""
 
     def _drafted_families(self) -> set[str]:
         return {n.family for n in self.state.nodes() if n.kind == "draft" and n.family and n.finished}
@@ -495,13 +519,16 @@ class Controller:
         older = set().union(*[f for t, f in self._sibling_families().items() if t[1:].isdigit() and int(t[1:]) < k] or [set()])
         return all(n.family in older for n in recent)
 
-    def directive(self, parent: Node, action: str, node: Node) -> str:
+    def directive(self, parent: Node, action: str, node: Node, escalate: dict | bool | None = None) -> str:
         if action == "lesson_test" and self._lesson_test:
             self.state.event("lesson_test", node=node.id, lesson=self._lesson_test["id"])
             return roles.lesson_test_directive(self._lesson_test, f"node #{parent.id}")
         stats = policy.family_stats(self.state.nodes(), self._families())
+        led_text = fledger.text(self.ledger()) if self.cfg.family_ledger else None
         if action != "draft":
-            return roles.improve_directive(f"node #{parent.id}", stats, self._plateau_note(parent))
+            note = (roles.escalate_text(escalate if isinstance(escalate, dict) else None)
+                    if escalate is not None else self._plateau_note(parent))
+            return roles.improve_directive(f"node #{parent.id}", stats, note, ledger_text=led_text)
         fam = policy.choose_family(stats, random.Random(self.cfg.seed * 7919 + node.id))
         sib = self._sibling_families()
         taken = sorted(set().union(*sib.values())) if sib else []
@@ -511,6 +538,8 @@ class Controller:
         self._diverge = False
         self.state.event("draft_family", node=node.id, family=fam, stats=stats, sibling_families=taken)
         d = roles.draft_directive(fam, stats)
+        if led_text is not None:
+            d += roles.ledger_block(led_text)
         if taken:
             d += (f" Parallel trees in this campaign already explore: {', '.join(repr(t) for t in taken)}."
                   + (" Choose a family that is NOT in that list." if fam is None else ""))
@@ -531,10 +560,11 @@ class Controller:
             self.ws.remove_worktree(node.id)
 
     def _iteration(self, parent: Node, node: Node, nd: Path, wt: Path, action: str = "improve") -> bool:
-        # 1. analysis (cached per parent node)
-        findings = self.findings_for(parent, node, wt)
+        # 1. analysis (cached per parent node; re-done once per parent when the search plateaus)
+        plateau = self._plateau_reason(parent) if (self.cfg.escalate_on_plateau and action == "improve") else ""
+        findings = self.findings_for(parent, node, wt, plateau=plateau)
         # 2. plan
-        directive = self.directive(parent, action, node)
+        directive = self.directive(parent, action, node, escalate=findings.get("floor") if plateau else None)
         lq = json.dumps(findings)[:3000]
         notes = report.read_control(self.dir).get("notes") or []
         if notes:
@@ -569,6 +599,8 @@ class Controller:
                                                          directive=directive) + note)
             if pr2.ok:
                 plan = pr2.output
+        if self.cfg.family_ledger and action != "lesson_test":
+            plan = self._reconsider_blocked(plan, node, findings, lq, sol_types, parent, wt, directive)
         node.plan = json.dumps(plan)
         (nd / "plan.json").write_text(json.dumps(plan, indent=2))
         chosen = next((h for h in plan["hypotheses"] if h["id"] == plan["chosen"]), plan["hypotheses"][0])
@@ -695,10 +727,39 @@ class Controller:
         return is_imp
 
     # ------------------------------------------------------------------ steps
-    def findings_for(self, parent: Node, node: Node, wt: Path) -> dict:
-        cache = self.node_dir(parent.id) / "findings.json"
+    def _reconsider_blocked(self, plan: dict, node: Node, findings: dict, lq: str, sol_types: tuple, parent: Node,
+                            wt: Path, directive: str) -> dict:
+        """If the chosen hypothesis belongs to a SATURATED or CLOSED family, ask the planner once to reconsider."""
+        chosen = next((h for h in plan.get("hypotheses", []) if h.get("id") == plan.get("chosen")), None)
+        if not chosen:
+            return plan
+        led = self.ledger()
+        fam = policy.canonical_family(chosen.get("family"), sorted(led))
+        rec = fledger.blocking(led, fam)
+        if rec is None:
+            return plan
+        self.incidents.add(insp.Incident("blocked_family", node.id, f"plan chose '{fam}' which is {rec.status}: "
+                                         f"{rec.reason()}; asking for a different mechanism", action="re-plan"))
+        note = (f"\n\nIMPORTANT: your chosen hypothesis belongs to the family '{fam}', which the ledger marks "
+                f"{rec.status.upper()} ({rec.reason()}). Choose a different mechanism, or a RETRY/OPEN family; keep "
+                f"'{fam}' only if you state concretely why this attempt removes a cost the earlier ones could not.")
+        pr = self.agent("planner", node, cwd=wt, tools=READ_TOOLS, schema=roles.PLANNER_SCHEMA,
+                        prompt=roles.planner_prompt(findings=findings, history=self.history(),
+                                                    lessons=self.lessons_text(lq, sol_types), best_label=f"node #{parent.id}",
+                                                    directive=directive) + note)
+        return pr.output if pr.ok else plan
+
+    def findings_for(self, parent: Node, node: Node, wt: Path, plateau: str = "") -> dict:
+        cache = self.node_dir(parent.id) / ("findings_plateau.json" if plateau else "findings.json")
         if cache.exists():
             return json.loads(cache.read_text())
+        extra = ""
+        if plateau:
+            led = fledger.text(self.ledger()) if self.cfg.family_ledger else roles.families_text(
+                policy.family_stats(self.state.nodes(), self._families()))
+            extra = roles.PLATEAU_ANALYSIS.format(why=plateau, families=led)
+            self.state.event("plateau_analysis", node=node.id, parent=parent.id, reason=plateau)
+            self.log(f"    plateau: {plateau} → re-analysing the floor")
         tool_outputs = {}
         if self.cfg.analyze:
             for tool in self.spec.analyze:
@@ -710,7 +771,8 @@ class Controller:
         eval_summary, metrics = self._latest_eval(parent)
         ar = self.agent("analyst", node, cwd=wt, tools=READ_TOOLS, schema=roles.ANALYST_SCHEMA,
                         prompt=roles.analyst_prompt(node_label=f"node #{parent.id}", eval_summary=eval_summary,
-                                                    metrics=metrics, tool_outputs=tool_outputs, history=self.history()))
+                                                    metrics=metrics, tool_outputs=tool_outputs, history=self.history(),
+                                                    plateau=extra))
         findings = ar.output if ar.ok else {"summary": f"(analysis unavailable: {ar.error})", "bottlenecks": [], "opportunities": []}
         if ar.ok:
             cache.write_text(json.dumps(findings, indent=2))
@@ -727,7 +789,8 @@ class Controller:
         try:
             rr = self.agent("reflector", node, cwd=self.dir, tools=[], schema=roles.REFLECTOR_SCHEMA,
                             prompt=roles.reflector_prompt(parent=brief(parent), child=brief(child), plan=plan,
-                                                          diff=diff[:20000], outcome_hint=outcome))
+                                                          diff=diff[:20000], outcome_hint=outcome)
+                            + (roles.SCOPED_REFLECTION if self.cfg.scoped_lessons else ""))
         except BudgetExhausted:
             return
         self.state.update(node)  # persist reflector cost

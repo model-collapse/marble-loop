@@ -24,6 +24,15 @@ ANALYST_SCHEMA = {
             "required": ["what", "evidence"]}},
         "opportunities": {"type": "array", "items": {"type": "string"}},
         "risks": {"type": "array", "items": {"type": "string"}},
+        "floor": {"type": "object", "description": "only when asked (plateau): what limits further progress",
+                  "properties": {
+            "dominant_cost": {"type": "string", "description": "the largest remaining component of runtime/error"},
+            "share": {"type": "string", "description": "its measured or estimated share, with the evidence"},
+            "why_variants_fail": {"type": "string", "description": "why variations of the current mechanism cannot remove it"},
+            "mechanisms": {"type": "array", "items": {"type": "string"},
+                           "description": "mechanisms at a different level that could remove it (algorithm, data "
+                                          "representation, language/runtime boundary, native code, hardware use)"}},
+                  "required": ["dominant_cost", "share", "why_variants_fail", "mechanisms"]},
     },
     "required": ["summary", "bottlenecks", "opportunities"],
 }
@@ -78,6 +87,11 @@ REFLECTOR_SCHEMA = {
         "key_lesson": {"type": "string", "description": "a reusable rule of thumb"},
         "applies_when": {"type": "string"},
         "scope": {"type": "string", "description": "implementation details the result depends on (what exactly was tried)"},
+        "verdict_scope": {"type": "string", "enum": ["this_implementation", "the_idea"],
+                          "description": "for non-improvements: does the evidence rule out only this implementation, "
+                                         "or the idea itself (only with measurements showing the mechanism cannot help)?"},
+        "retry_hint": {"type": "string", "description": "for non-improvements: what a different implementation of the "
+                                                         "same idea would have to do differently to have a chance"},
     },
     "required": ["title", "change", "outcome", "cause", "evidence", "key_lesson", "applies_when", "scope"],
 }
@@ -122,8 +136,20 @@ def _json(v, limit: int = 6000) -> str:
     return s if len(s) <= limit else s[:limit] + "\n... [truncated]"
 
 
+PLATEAU_ANALYSIS = """
+## The search has plateaued on this solution
+{why}
+Fill the `floor` field: break the remaining runtime/error into components with shares (use the profiles above;
+read the code), name the dominant one, explain why variations of the current mechanism cannot remove it, and list
+mechanisms at a different level that could (algorithm, data representation, language/runtime boundary, native
+code, hardware use). Facts and options only, no code.
+Approach families so far:
+{families}
+"""
+
+
 def analyst_prompt(*, node_label: str, eval_summary: dict, metrics: dict, tool_outputs: dict[str, str],
-                   history: str) -> str:
+                   history: str, plateau: str = "") -> str:
     tools = "\n\n".join(f"### {name}\n```\n{out}\n```" for name, out in tool_outputs.items()) or "(no analysis tools)"
     return textwrap.dedent(f"""\
         Analyse the current best solution ({node_label}); its code is in the current directory.
@@ -140,7 +166,7 @@ def analyst_prompt(*, node_label: str, eval_summary: dict, metrics: dict, tool_o
 
         ## Attempts so far
         {history}
-        """)
+        """) + plateau
 
 
 def planner_prompt(*, findings: dict, history: str, lessons: str, best_label: str, directive: str = "") -> str:
@@ -243,6 +269,15 @@ def reflector_prompt(*, parent: dict, child: dict, plan: dict, diff: str, outcom
         measured evidence). Default to C if you cannot tell. The key lesson must be a reusable rule of thumb.""")
 
 
+SCOPED_REFLECTION = """
+
+One attempt rarely rules out an idea: a first implementation often loses for reasons a second one fixes. For a
+non-improvement set `verdict_scope`: "this_implementation" unless measurements show the mechanism itself cannot help
+(e.g. the cost it targets is already negligible); then "the_idea". Phrase `key_lesson` as what THIS implementation did
+and why it lost (e.g. "a numba loop fed from Python lists lost 12% because list conversion dominated"), not as a rule
+against the approach ("do not use numba"). Put what a better implementation would change in `retry_hint`."""
+
+
 def families_text(family_stats: dict) -> str:
     if not family_stats:
         return "none yet"
@@ -262,11 +297,30 @@ def draft_directive(family: str | None, family_stats: dict) -> str:
             f"Keep `family` = '{family}'. Other families explored: {known}.")
 
 
-def improve_directive(node_label: str, family_stats: dict | None = None, plateau: str = "") -> str:
+def ledger_block(ledger_text: str) -> str:
+    return ("\n\nApproach family ledger (evidence per direction; reuse the exact label if your idea belongs to one):\n"
+            f"{ledger_text}\nPROMISING/RETRY/OPEN families are live options. A SATURATED family needs a different "
+            "mechanism, not another variant; a CLOSED family should only be chosen with a concrete reason why this "
+            "attempt is fundamentally different.")
+
+
+def escalate_text(floor: dict | None) -> str:
+    out = ("ESCALATE: the search has plateaued. Do not propose another variant of the mechanism that plateaued. "
+           "Choose a hypothesis that removes the dominant remaining cost with a different mechanism")
+    if floor:
+        out += (f". Analyst: dominant cost = {floor.get('dominant_cost')} ({floor.get('share')}); variants fail because "
+                f"{floor.get('why_variants_fail')}; candidate mechanisms: {'; '.join(floor.get('mechanisms') or [])}")
+    return out + ". A RETRY family from the ledger is also a valid choice if you address its recorded cause."
+
+
+def improve_directive(node_label: str, family_stats: dict | None = None, plateau: str = "",
+                      ledger_text: str | None = None) -> str:
     out = (f"IMPROVE {node_label}: its code is in the current directory. Plan one change with the best expected "
            "gain per effort.")
     if plateau:
         out += f" {plateau}"
+    if ledger_text is not None:
+        return out + ledger_block(ledger_text)
     if family_stats:
         out += (f" Approach families so far (reuse the exact label if your idea belongs to one): "
                 f"{families_text(family_stats)}.")

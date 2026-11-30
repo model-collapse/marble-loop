@@ -133,14 +133,16 @@ def test_planner_and_implementer_get_one_retry(tmp_path, launcher, monkeypatch):
     assert best.id == 2 and best.score == 3.0
 
 
-def test_plateau_note_and_families_in_improve_directive(tmp_path, launcher, monkeypatch):
+@pytest.mark.parametrize("ledger_on", [False, True])
+def test_plateau_note_and_families_in_improve_directive(tmp_path, launcher, monkeypatch, ledger_on):
     agent = Agent(values=[2.0, 2.0, 2.0], families=["fusion", "fusion tweak", "tiling"])
     monkeypatch.setattr(search, "run_agent", agent)
-    ctl = _ctl(tmp_path, launcher, max_iterations=3, max_no_improve=10, search="greedy")
+    ctl = _ctl(tmp_path, launcher, max_iterations=3, max_no_improve=10, search="greedy", family_ledger=ledger_on)
     ctl.run()
     planner_prompts = [p for r, p in agent.prompts if r == "planner"]
     assert "structurally different mechanism" in planner_prompts[2]
-    assert "Approach families so far" in planner_prompts[1] and "'fusion'" in planner_prompts[1]
+    head = "Approach family ledger" if ledger_on else "Approach families so far"
+    assert head in planner_prompts[1] and "'fusion'" in planner_prompts[1]
 
 
 # ------------------------------------------------------------------ inspector

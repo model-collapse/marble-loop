@@ -409,6 +409,34 @@ This keeps a negative as information instead of a ban.
 **Cost:** fair trials take evals that the search would partly spend anyway. Revival probes add ≤ 5%.
 The diagnosis step adds one Reflector field plus one haiku check per E verdict.
 
+### 5.6 Switching paradigms on a plateau (implemented 2026-11-30)
+
+Evidence (5 stalled pagerank runs, ablation-long / ablation-exploit): every stalled run tried the winning
+direction (fused/native kernel) by candidate 3-5; its first implementation lost 6-22%; the reflector wrote a
+general verdict ("do not assume a fused numba loop beats scipy") as an `impl_note`, which no gate checked; the
+search then spent its budget on variants of an exhausted family (one run: 10 "input conversion" attempts, 8 of
+them microbenchmarked by the implementer and not applied, shown to the planner as "idea untested"). The
+winning runs diagnosed the floor (Python-object conversion + numpy dispatch) and moved the solve into native
+code that reads the Python lists directly. Three fixes, each a RunConfig flag (default on, ablatable):
+
+1. **Scoped lessons (`scoped_lessons`, G6).** The Reflector states `verdict_scope` (this_implementation /
+   the_idea) and a `retry_hint`. An E verdict scoped to the implementation is stored as an `impl_note`;
+   notes are shown as "note on ONE attempt of '<family>' (not a verdict)", flagged when phrased as a verdict,
+   with the retry hint.
+2. **Family ledger (`family_ledger`, marble/ledger.py).** Deterministic per-family record (attempts with
+   outcome, gain vs parent, cause) and status: promising / retry (failed only for implementation reasons) /
+   open (one measured failure) / saturated (improved before, last 3 attempts no gain or no change) / closed
+   (2 measured idea failures, or 4 fruitless attempts). Shown to the planner instead of the family counts; a
+   plan choosing a saturated/closed family is sent back once. No-change attempts count as measured variants
+   and the history shows the implementer's reason.
+3. **Escalation on a plateau (`escalate_on_plateau`).** When the last `stagnation_n` candidates made no
+   progress, or the best node's family is saturated, the Analyst is re-run once for that node with a `floor`
+   request (dominant remaining cost, share, why variants of the current mechanism cannot remove it, mechanisms
+   at a different level), and the Planner gets an ESCALATE directive built from it.
+
+Validation: offline replay of the planner at the final plateau of the 5 stalled runs, fixes off vs on
+(experiments/replay_plateau.py); then a small live check if the replay shows signal.
+
 ---
 
 ## 6. Inspector: preventing dead loops (R2)

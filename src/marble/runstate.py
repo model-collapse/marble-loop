@@ -124,6 +124,11 @@ class RunConfig:
     seed: int = 0
     lesson_test_every: int = 5          # every n-th iteration tests one unverified positive lesson (0 = off)
     lessons: bool = True                # False = no reflector, no lessons in prompts (ablation)
+    family_ledger: bool = True          # show per-family evidence/status to the planner; re-plan once if a plan
+                                        # picks a saturated/closed family (marble.ledger)
+    escalate_on_plateau: bool = True    # on a plateau, re-run the analyst for the remaining floor and ask the
+                                        # planner to change the mechanism, not the variant
+    scoped_lessons: bool = True         # one failed attempt yields a note about that implementation, not a verdict
     tree_id: str = "t0"                 # this run's tree id (campaigns run several trees)
     lesson_db: str | None = None        # shared lesson pool (campaigns); None = this run's tree.sqlite
     lesson_sharing: str = "shared"      # shared | isolated | debug_only (campaigns)
