@@ -403,6 +403,60 @@ def cmd_research_ablate(args) -> int:
     return 0
 
 
+def _research(args):
+    from .research import Research
+    return Research(Path(args.dir))
+
+
+def cmd_research_new(args) -> int:
+    from .research import Research
+    Research.new(Path(args.dir), args.question, scope=args.scope or "", budget_usd=args.budget_usd)
+    print(f"research question created in {args.dir}; next: write a plan.yaml and `marble research register`")
+    return 0
+
+
+def cmd_research_register(args) -> int:
+    r = _research(args).register(Path(args.plan), post_hoc=args.post_hoc, prereg_ref=args.prereg_ref, note=args.note or "")
+    print(f"registered {r['id']}: {r['prereg']}; plan sha256 {r['plan_sha'][:12]}")
+    if r["cost_estimate"] is not None:
+        print(f"  cost estimate: up to ${r['cost_estimate']:.0f}")
+    if r["mde"]:
+        print(f"  power: {r['mde']}")
+    return 0
+
+
+def cmd_research_run(args) -> int:
+    return _research(args).run(args.experiment)
+
+
+def cmd_research_analyze(args) -> int:
+    for f in _research(args).analyze(args.experiment):
+        e = f["estimate"]
+        eff = "" if not e else f"  diff {e['diff']:+.3f} (x{e['factor']:.2f}, se {e['se']:.3f})"
+        print(f"{f['claim']}: {f['verdict'].upper():12} {f['why']}{eff}\n    {f['text']}")
+    return 0
+
+
+def cmd_research_report(args) -> int:
+    print(_research(args).report())
+    return 0
+
+
+def cmd_research_status(args) -> int:
+    st = _research(args).status()
+    print(f"question: {st['question']}")
+    for e in st["experiments"]:
+        print(f"  experiment {e['id']}: {e['prereg']}, {e['status']}")
+    for c in st["claims"]:
+        print(f"  {c['id']} [{c['status']}] {c['text']}")
+    return 0
+
+
+def cmd_research_deviate(args) -> int:
+    _research(args).deviate(args.experiment, args.text)
+    return 0
+
+
 def cmd_run_status(args) -> int:
     from .runstate import RunState
 
@@ -554,6 +608,34 @@ def build_parser() -> argparse.ArgumentParser:
     ab.add_argument("--cpus-per-slot", type=int)
     ab.add_argument("--pin", action="store_true")
     ab.set_defaults(func=cmd_research_ablate)
+    rn = rsh.add_parser("new", help="create a research question directory")
+    rn.add_argument("dir")
+    rn.add_argument("--question", required=True)
+    rn.add_argument("--scope")
+    rn.add_argument("--budget-usd", type=float)
+    rn.set_defaults(func=cmd_research_new)
+    rg = rsh.add_parser("register", help="freeze a plan (claims, comparisons, decision rules) before results exist")
+    rg.add_argument("dir")
+    rg.add_argument("plan")
+    rg.add_argument("--post-hoc", action="store_true", help="results already exist: findings are exploratory")
+    rg.add_argument("--prereg-ref", help="git commit that contained the plan before the runs started")
+    rg.add_argument("--note")
+    rg.set_defaults(func=cmd_research_register)
+    for name, fn, hlp in (("run", cmd_research_run, "run the plan's experiment spec"),
+                          ("analyze", cmd_research_analyze, "deterministic analysis -> findings with verdicts")):
+        sp = rsh.add_parser(name, help=hlp)
+        sp.add_argument("dir")
+        sp.add_argument("experiment")
+        sp.set_defaults(func=fn)
+    for name, fn in (("report", cmd_research_report), ("status", cmd_research_status)):
+        sp = rsh.add_parser(name)
+        sp.add_argument("dir")
+        sp.set_defaults(func=fn)
+    dv = rsh.add_parser("deviate", help="record a deviation from a registered plan")
+    dv.add_argument("dir")
+    dv.add_argument("experiment")
+    dv.add_argument("text")
+    dv.set_defaults(func=cmd_research_deviate)
 
     run = sub.add_parser("run", help="automated research runs").add_subparsers(dest="run_cmd", required=True)
 
@@ -646,8 +728,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    from .research import ResearchError
     try:
         return args.func(args)
+    except ResearchError as e:   # research-layer integrity errors are user-facing messages, not crashes
+        print(f"✗ {e}", file=sys.stderr)
+        return 2
     except SpecError as e:
         print(f"✗ invalid benchmark: {e}", file=sys.stderr)
         return 1

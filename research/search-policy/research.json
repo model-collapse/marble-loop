@@ -1,0 +1,6 @@
+{
+  "question": "Which search configuration should MARBLE use by default for ~5-25-iteration runs?",
+  "scope": "AlgoTune ode_brusselator + pagerank (+ m5: 6 AlgoTune/KernelBench tasks); single machine; Claude 5.5 models",
+  "budget_usd": null,
+  "created": 1796018914.2467496
+}

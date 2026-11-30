@@ -1,0 +1,12 @@
+id: ablation-long
+experiment: experiments/ablation-long.yaml
+sources: [{dir: runs/ablation-long, prefix: "long."}]
+claims:
+  - id: LONG-greedy
+    text: "full MARBLE beats greedy at ~20 iterations (end of run)"
+    compare: {a: long.full, b: long.greedy}
+    rule: {type: superiority}
+  - id: LONG-greedy-early
+    text: "full MARBLE beats greedy after 10 candidates"
+    compare: {a: long.full, b: long.greedy, at: 10}
+    rule: {type: superiority}

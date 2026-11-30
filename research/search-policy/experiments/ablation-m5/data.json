@@ -1,0 +1,748 @@
+[
+ {
+  "benchmark": "at-count-connected-components",
+  "variant": "m5.full",
+  "seed": "s0",
+  "baseline": 0.9437205492760642,
+  "best": 6.62987251297455,
+  "at": {},
+  "improvement": 1.9495107601715296,
+  "cost_usd": 0.452,
+  "nodes": 3,
+  "minutes_to_best": 61.3,
+  "stop": "wall clock limit (1.0 h)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-count-connected-components",
+  "variant": "m5.full",
+  "seed": "s1",
+  "baseline": 0.9509366656588499,
+  "best": 5.874445301304915,
+  "at": {
+   "5": 2.0188012926035195
+  },
+  "improvement": 1.8209194550527432,
+  "cost_usd": 0.759,
+  "nodes": 5,
+  "minutes_to_best": 69.0,
+  "stop": "wall clock limit (1.0 h)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-count-connected-components",
+  "variant": "m5.greedy",
+  "seed": "s0",
+  "baseline": 0.9457652481822301,
+  "best": 5.732152737522301,
+  "at": {
+   "5": 2.0276044245384193
+  },
+  "improvement": 1.801852048825593,
+  "cost_usd": 0.997,
+  "nodes": 5,
+  "minutes_to_best": 73.7,
+  "stop": "wall clock limit (1.0 h)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-count-connected-components",
+  "variant": "m5.greedy",
+  "seed": "s1",
+  "baseline": 0.9484213907877135,
+  "best": 5.202307126390295,
+  "at": {},
+  "improvement": 1.7020585757832016,
+  "cost_usd": 0.365,
+  "nodes": 2,
+  "minutes_to_best": 57.3,
+  "stop": "wall pace: 2 min left < typical iteration 27 min",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-count-connected-components",
+  "variant": "m5.no_lessons",
+  "seed": "s0",
+  "baseline": 0.9515238876017896,
+  "best": 5.878935610268789,
+  "at": {},
+  "improvement": 1.8210662142197798,
+  "cost_usd": 0.833,
+  "nodes": 4,
+  "minutes_to_best": 64.6,
+  "stop": "wall clock limit (1.0 h)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-count-connected-components",
+  "variant": "m5.no_lessons",
+  "seed": "s1",
+  "baseline": 0.9492268160191503,
+  "best": 6.829941090299277,
+  "at": {},
+  "improvement": 1.9734235520468437,
+  "cost_usd": 0.363,
+  "nodes": 2,
+  "minutes_to_best": 57.3,
+  "stop": "wall pace: 3 min left < typical iteration 27 min",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-count-connected-components",
+  "variant": "m5.no_time_penalty",
+  "seed": "s0",
+  "baseline": 0.9494126331740551,
+  "best": 5.847766491041165,
+  "at": {
+   "5": 2.01116336011433
+  },
+  "improvement": 1.8179715584091451,
+  "cost_usd": 0.851,
+  "nodes": 5,
+  "minutes_to_best": 71.0,
+  "stop": "wall clock limit (1.0 h)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-count-connected-components",
+  "variant": "m5.no_time_penalty",
+  "seed": "s1",
+  "baseline": 0.9489512384295659,
+  "best": 6.316555385781992,
+  "at": {},
+  "improvement": 1.8955718894261107,
+  "cost_usd": 0.615,
+  "nodes": 4,
+  "minutes_to_best": 66.7,
+  "stop": "wall clock limit (1.0 h)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "m5.full",
+  "seed": "s0",
+  "baseline": 0.9819881424240865,
+  "best": 425.06873621404645,
+  "at": {
+   "5": 6.037765806727599
+  },
+  "improvement": 6.070426933740637,
+  "cost_usd": 1.102,
+  "nodes": 5,
+  "minutes_to_best": 23.3,
+  "stop": "budget nearly exhausted ($0.40 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "m5.full",
+  "seed": "s1",
+  "baseline": 0.9832802485374185,
+  "best": 358.3434585696039,
+  "at": {
+   "5": 5.857838883541566
+  },
+  "improvement": 5.8983530122795775,
+  "cost_usd": 1.054,
+  "nodes": 5,
+  "minutes_to_best": 16.3,
+  "stop": "budget nearly exhausted ($0.45 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "m5.greedy",
+  "seed": "s0",
+  "baseline": 0.9844795732790649,
+  "best": 348.186698408936,
+  "at": {
+   "5": 5.857269669186655
+  },
+  "improvement": 5.8683809550342865,
+  "cost_usd": 1.145,
+  "nodes": 5,
+  "minutes_to_best": 11.7,
+  "stop": "budget nearly exhausted ($0.35 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "m5.greedy",
+  "seed": "s1",
+  "baseline": 0.968638078495331,
+  "best": 1098.3762183731428,
+  "at": {
+   "5": 7.037966881072275
+  },
+  "improvement": 7.033452439930695,
+  "cost_usd": 1.031,
+  "nodes": 5,
+  "minutes_to_best": 28.6,
+  "stop": "budget nearly exhausted ($0.47 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "m5.no_lessons",
+  "seed": "s0",
+  "baseline": 0.9983577261132361,
+  "best": 351.419857950547,
+  "at": {},
+  "improvement": 5.863625309010828,
+  "cost_usd": 1.002,
+  "nodes": 4,
+  "minutes_to_best": 17.5,
+  "stop": "budget nearly exhausted ($0.50 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "m5.no_lessons",
+  "seed": "s1",
+  "baseline": 0.9894830568337779,
+  "best": 702.9029296623424,
+  "at": {
+   "5": 6.566819787399402
+  },
+  "improvement": 6.565791439181199,
+  "cost_usd": 1.069,
+  "nodes": 6,
+  "minutes_to_best": 19.7,
+  "stop": "budget nearly exhausted ($0.43 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "m5.no_time_penalty",
+  "seed": "s0",
+  "baseline": 0.9851467845636023,
+  "best": 353.6871526136573,
+  "at": {
+   "5": 5.8410448604335565
+  },
+  "improvement": 5.883377401768747,
+  "cost_usd": 1.168,
+  "nodes": 6,
+  "minutes_to_best": 11.8,
+  "stop": "budget nearly exhausted ($0.33 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "m5.no_time_penalty",
+  "seed": "s1",
+  "baseline": 0.9892523401553777,
+  "best": 360.09324309673514,
+  "at": {},
+  "improvement": 5.897168839649241,
+  "cost_usd": 1.062,
+  "nodes": 4,
+  "minutes_to_best": 12.2,
+  "stop": "budget nearly exhausted ($0.44 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "m5.full",
+  "seed": "s0",
+  "baseline": 0.9442130422131713,
+  "best": 20.596929422134945,
+  "at": {
+   "5": 3.5572865971143868
+  },
+  "improvement": 3.082545465495539,
+  "cost_usd": 1.335,
+  "nodes": 6,
+  "minutes_to_best": 15.3,
+  "stop": "budget nearly exhausted ($0.17 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "m5.full",
+  "seed": "s1",
+  "baseline": 0.9376211767440196,
+  "best": 18.857594964368552,
+  "at": {
+   "5": 3.4702869729024837
+  },
+  "improvement": 3.0013250229235164,
+  "cost_usd": 1.018,
+  "nodes": 5,
+  "minutes_to_best": 15.0,
+  "stop": "budget nearly exhausted ($0.48 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "m5.greedy",
+  "seed": "s0",
+  "baseline": 0.9440842842581635,
+  "best": 20.59613181575973,
+  "at": {},
+  "improvement": 3.082643114879881,
+  "cost_usd": 1.046,
+  "nodes": 4,
+  "minutes_to_best": 11.0,
+  "stop": "budget nearly exhausted ($0.45 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "m5.greedy",
+  "seed": "s1",
+  "baseline": 0.9438915539558383,
+  "best": 18.060698690642308,
+  "at": {
+   "5": 3.4151767673159976
+  },
+  "improvement": 2.951482233149842,
+  "cost_usd": 1.119,
+  "nodes": 5,
+  "minutes_to_best": 10.7,
+  "stop": "budget nearly exhausted ($0.38 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "m5.no_lessons",
+  "seed": "s0",
+  "baseline": 0.9448084050102685,
+  "best": 113.50425904121813,
+  "at": {
+   "5": 5.124917986230644
+  },
+  "improvement": 4.788613478874685,
+  "cost_usd": 1.1,
+  "nodes": 6,
+  "minutes_to_best": 21.6,
+  "stop": "budget nearly exhausted ($0.40 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "m5.no_lessons",
+  "seed": "s1",
+  "baseline": 0.940407545576864,
+  "best": 20.230662745218375,
+  "at": {
+   "5": 3.536465486481024
+  },
+  "improvement": 3.0686413497114007,
+  "cost_usd": 1.144,
+  "nodes": 5,
+  "minutes_to_best": 17.8,
+  "stop": "budget nearly exhausted ($0.36 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "m5.no_time_penalty",
+  "seed": "s0",
+  "baseline": 0.9466877003858999,
+  "best": 21.317077713391207,
+  "at": {
+   "5": 3.6078697987284833
+  },
+  "improvement": 3.11429454007512,
+  "cost_usd": 1.116,
+  "nodes": 6,
+  "minutes_to_best": 10.5,
+  "stop": "budget nearly exhausted ($0.38 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "m5.no_time_penalty",
+  "seed": "s1",
+  "baseline": 0.9447479038457641,
+  "best": 36.64315908275927,
+  "at": {
+   "5": 3.9371505737637063
+  },
+  "improvement": 3.658063911091462,
+  "cost_usd": 1.015,
+  "nodes": 5,
+  "minutes_to_best": 18.0,
+  "stop": "budget nearly exhausted ($0.49 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-040-layernorm",
+  "variant": "m5.full",
+  "seed": "s0",
+  "baseline": 1.0005048393679472,
+  "best": 4.87596005682278,
+  "at": {
+   "5": 1.585046787752531
+  },
+  "improvement": 1.5838123078141642,
+  "cost_usd": 1.127,
+  "nodes": 5,
+  "minutes_to_best": 13.8,
+  "stop": "budget nearly exhausted ($0.37 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-040-layernorm",
+  "variant": "m5.full",
+  "seed": "s1",
+  "baseline": 1.0004053045341486,
+  "best": 4.789901284804922,
+  "at": {
+   "5": 1.5703332708521829
+  },
+  "improvement": 1.5661045801897862,
+  "cost_usd": 1.053,
+  "nodes": 6,
+  "minutes_to_best": 9.9,
+  "stop": "budget nearly exhausted ($0.45 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-040-layernorm",
+  "variant": "m5.greedy",
+  "seed": "s0",
+  "baseline": 1.0002372236926804,
+  "best": 4.876545561730107,
+  "at": {
+   "5": 1.5847691787786664
+  },
+  "improvement": 1.5841998969478095,
+  "cost_usd": 1.191,
+  "nodes": 5,
+  "minutes_to_best": 9.7,
+  "stop": "budget nearly exhausted ($0.31 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-040-layernorm",
+  "variant": "m5.greedy",
+  "seed": "s1",
+  "baseline": 1.0002497316903451,
+  "best": 4.868203197582194,
+  "at": {},
+  "improvement": 1.5824752152333748,
+  "cost_usd": 1.297,
+  "nodes": 4,
+  "minutes_to_best": 4.2,
+  "stop": "budget nearly exhausted ($0.20 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-040-layernorm",
+  "variant": "m5.no_lessons",
+  "seed": "s0",
+  "baseline": 1.0003433653104117,
+  "best": 4.826315690579781,
+  "at": {
+   "5": 1.5755904294203154
+  },
+  "improvement": 1.5737400732313864,
+  "cost_usd": 1.116,
+  "nodes": 6,
+  "minutes_to_best": 9.6,
+  "stop": "budget nearly exhausted ($0.38 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-040-layernorm",
+  "variant": "m5.no_lessons",
+  "seed": "s1",
+  "baseline": 1.0002631477382655,
+  "best": 4.873591737547403,
+  "at": {
+   "5": 1.5834028045345738
+  },
+  "improvement": 1.5835680752473555,
+  "cost_usd": 1.281,
+  "nodes": 5,
+  "minutes_to_best": 10.3,
+  "stop": "budget nearly exhausted ($0.22 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-040-layernorm",
+  "variant": "m5.no_time_penalty",
+  "seed": "s0",
+  "baseline": 1.0003472458636347,
+  "best": 4.886503752372625,
+  "at": {
+   "5": 1.5875901575534113
+  },
+  "improvement": 1.5861298831147064,
+  "cost_usd": 1.128,
+  "nodes": 5,
+  "minutes_to_best": 10.2,
+  "stop": "budget nearly exhausted ($0.37 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-040-layernorm",
+  "variant": "m5.no_time_penalty",
+  "seed": "s1",
+  "baseline": 1.0001214584320701,
+  "best": 4.845252626160411,
+  "at": {
+   "5": 1.5762885988666115
+  },
+  "improvement": 1.5778779345491862,
+  "cost_usd": 1.058,
+  "nodes": 6,
+  "minutes_to_best": 9.9,
+  "stop": "budget nearly exhausted ($0.44 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-088-mingptnewgelu",
+  "variant": "m5.full",
+  "seed": "s0",
+  "baseline": 0.9992247068186902,
+  "best": 8.914181825371136,
+  "at": {
+   "5": 2.1193358909614206
+  },
+  "improvement": 2.188419065923493,
+  "cost_usd": 1.045,
+  "nodes": 8,
+  "minutes_to_best": 4.1,
+  "stop": "iteration limit (8)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-088-mingptnewgelu",
+  "variant": "m5.full",
+  "seed": "s1",
+  "baseline": 0.9994274904570641,
+  "best": 8.880142207701988,
+  "at": {
+   "5": 2.1425113385815675
+  },
+  "improvement": 2.1843902447458055,
+  "cost_usd": 1.0,
+  "nodes": 7,
+  "minutes_to_best": 4.0,
+  "stop": "budget nearly exhausted ($0.50 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-088-mingptnewgelu",
+  "variant": "m5.greedy",
+  "seed": "s0",
+  "baseline": 0.9998987439097958,
+  "best": 8.932126603397135,
+  "at": {
+   "5": 2.1178515546521846
+  },
+  "improvement": 2.1897557692320175,
+  "cost_usd": 0.946,
+  "nodes": 7,
+  "minutes_to_best": 4.0,
+  "stop": "no progress in 6 iterations after 0 approach families ()",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-088-mingptnewgelu",
+  "variant": "m5.greedy",
+  "seed": "s1",
+  "baseline": 0.9995277191391598,
+  "best": 8.915988944435925,
+  "at": {
+   "5": 2.140634504244195
+  },
+  "improvement": 2.188318567974373,
+  "cost_usd": 0.89,
+  "nodes": 7,
+  "minutes_to_best": 4.1,
+  "stop": "no progress in 6 iterations after 0 approach families ()",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-088-mingptnewgelu",
+  "variant": "m5.no_lessons",
+  "seed": "s0",
+  "baseline": 0.9995962456785218,
+  "best": 8.91508538490353,
+  "at": {
+   "5": 2.132842998289036
+  },
+  "improvement": 2.1881486647886885,
+  "cost_usd": 0.996,
+  "nodes": 8,
+  "minutes_to_best": 3.8,
+  "stop": "iteration limit (8)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-088-mingptnewgelu",
+  "variant": "m5.no_lessons",
+  "seed": "s1",
+  "baseline": 0.9999150297471955,
+  "best": 8.926696276542955,
+  "at": {
+   "5": 2.1332014710642566
+  },
+  "improvement": 2.1891313424661702,
+  "cost_usd": 1.055,
+  "nodes": 8,
+  "minutes_to_best": 3.8,
+  "stop": "iteration limit (8)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-088-mingptnewgelu",
+  "variant": "m5.no_time_penalty",
+  "seed": "s0",
+  "baseline": 0.9997879274364968,
+  "best": 8.920278502661509,
+  "at": {
+   "5": 2.1387220821417405
+  },
+  "improvement": 2.188539263430052,
+  "cost_usd": 1.082,
+  "nodes": 7,
+  "minutes_to_best": 3.9,
+  "stop": "budget nearly exhausted ($0.42 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l1-088-mingptnewgelu",
+  "variant": "m5.no_time_penalty",
+  "seed": "s1",
+  "baseline": 0.9995657870328891,
+  "best": 8.911471988077052,
+  "at": {
+   "5": 2.1206675205851715
+  },
+  "improvement": 2.187773741396241,
+  "cost_usd": 1.081,
+  "nodes": 8,
+  "minutes_to_best": 3.7,
+  "stop": "iteration limit (8)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l2-012-gemm-multiply-leakyrelu",
+  "variant": "m5.full",
+  "seed": "s0",
+  "baseline": 0.9990548486880694,
+  "best": 1.26453443328767,
+  "at": {},
+  "improvement": 0.2356496157595987,
+  "cost_usd": 1.054,
+  "nodes": 4,
+  "minutes_to_best": 17.6,
+  "stop": "budget nearly exhausted ($0.45 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l2-012-gemm-multiply-leakyrelu",
+  "variant": "m5.full",
+  "seed": "s1",
+  "baseline": 1.0049579157097213,
+  "best": 1.0049579157097213,
+  "at": {
+   "5": 0.01151005210948031
+  },
+  "improvement": 0.0,
+  "cost_usd": 1.003,
+  "nodes": 5,
+  "minutes_to_best": 0.0,
+  "stop": "budget nearly exhausted ($0.50 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l2-012-gemm-multiply-leakyrelu",
+  "variant": "m5.greedy",
+  "seed": "s0",
+  "baseline": 0.9956631863048263,
+  "best": 1.2330040643217672,
+  "at": {
+   "5": 0.20809948262760564
+  },
+  "improvement": 0.2137997654129828,
+  "cost_usd": 1.001,
+  "nodes": 5,
+  "minutes_to_best": 16.8,
+  "stop": "budget nearly exhausted ($0.50 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l2-012-gemm-multiply-leakyrelu",
+  "variant": "m5.greedy",
+  "seed": "s1",
+  "baseline": 0.999270038838865,
+  "best": 1.100014684981222,
+  "at": {
+   "5": 0.09396410609308416
+  },
+  "improvement": 0.09605375741064985,
+  "cost_usd": 1.21,
+  "nodes": 5,
+  "minutes_to_best": 16.8,
+  "stop": "budget nearly exhausted ($0.29 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l2-012-gemm-multiply-leakyrelu",
+  "variant": "m5.no_lessons",
+  "seed": "s0",
+  "baseline": 0.9999354926417094,
+  "best": 1.1683705331028493,
+  "at": {
+   "5": 0.1594316757877264
+  },
+  "improvement": 0.1556745807815099,
+  "cost_usd": 1.093,
+  "nodes": 5,
+  "minutes_to_best": 20.4,
+  "stop": "budget nearly exhausted ($0.41 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l2-012-gemm-multiply-leakyrelu",
+  "variant": "m5.no_lessons",
+  "seed": "s1",
+  "baseline": 0.9977488615145093,
+  "best": 1.2369314807438776,
+  "at": {
+   "5": 0.20902740604800574
+  },
+  "improvement": 0.21488737650673992,
+  "cost_usd": 1.134,
+  "nodes": 5,
+  "minutes_to_best": 21.1,
+  "stop": "budget nearly exhausted ($0.37 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l2-012-gemm-multiply-leakyrelu",
+  "variant": "m5.no_time_penalty",
+  "seed": "s0",
+  "baseline": 1.001604035333328,
+  "best": 1.0657923317127076,
+  "at": {
+   "5": 0.07504941635702549
+  },
+  "improvement": 0.06211574574680741,
+  "cost_usd": 1.108,
+  "nodes": 5,
+  "minutes_to_best": 10.1,
+  "stop": "budget nearly exhausted ($0.39 left)",
+  "_source": "runs/ablation-m5"
+ },
+ {
+  "benchmark": "kb-l2-012-gemm-multiply-leakyrelu",
+  "variant": "m5.no_time_penalty",
+  "seed": "s1",
+  "baseline": 0.9956887323539384,
+  "best": 1.0473092575150738,
+  "at": {},
+  "improvement": 0.050544851127138656,
+  "cost_usd": 1.25,
+  "nodes": 4,
+  "minutes_to_best": 4.9,
+  "stop": "budget nearly exhausted ($0.25 left)",
+  "_source": "runs/ablation-m5"
+ }
+]

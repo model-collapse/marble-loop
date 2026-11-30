@@ -1,0 +1,412 @@
+[
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "fixes",
+  "seed": "s0",
+  "baseline": 0.9841815649435439,
+  "best": 690.1345004905032,
+  "at": {
+   "5": 6.027172623271198,
+   "10": 6.52035384147068
+  },
+  "improvement": 6.552831388574412,
+  "cost_usd": 4.861,
+  "nodes": 16,
+  "minutes_to_best": 52.1,
+  "stop": "budget pace: $0.14 left < typical iteration $0.30",
+  "_source": "runs/ablation-paradigm"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "fixes",
+  "seed": "s1",
+  "baseline": 0.9802055058910426,
+  "best": 2134.726622847837,
+  "at": {
+   "5": 7.11241067225875,
+   "10": 7.4654293049888665
+  },
+  "improvement": 7.686086901372322,
+  "cost_usd": 4.876,
+  "nodes": 18,
+  "minutes_to_best": 69.4,
+  "stop": "budget pace: $0.12 left < typical iteration $0.27",
+  "_source": "runs/ablation-paradigm"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "fixes",
+  "seed": "s2",
+  "baseline": 0.981791327770014,
+  "best": 1155.7167256944563,
+  "at": {
+   "5": 6.033576675042213,
+   "10": 7.117940675208466
+  },
+  "improvement": 7.0708524626139,
+  "cost_usd": 5.006,
+  "nodes": 13,
+  "minutes_to_best": 46.1,
+  "stop": "budget exhausted before implementer (remaining $-0.01)",
+  "_source": "runs/ablation-paradigm"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "fixes",
+  "seed": "s3",
+  "baseline": 0.9677577262635612,
+  "best": 836.0024696487774,
+  "at": {
+   "5": 6.223295374476513,
+   "10": 6.6538272464866965
+  },
+  "improvement": 6.761405073022771,
+  "cost_usd": 4.755,
+  "nodes": 15,
+  "minutes_to_best": 70.0,
+  "stop": "budget pace: $0.24 left < typical iteration $0.32",
+  "_source": "runs/ablation-paradigm"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "fixes",
+  "seed": "s0",
+  "baseline": 0.945006241113138,
+  "best": 62.94047800919837,
+  "at": {
+   "5": 4.531723847284331,
+   "10": 4.657282709676433
+  },
+  "improvement": 4.19875323344572,
+  "cost_usd": 4.884,
+  "nodes": 15,
+  "minutes_to_best": 28.1,
+  "stop": "budget pace: $0.12 left < typical iteration $0.33",
+  "_source": "runs/ablation-paradigm"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "fixes",
+  "seed": "s1",
+  "baseline": 0.9421212696611813,
+  "best": 105.15954222733585,
+  "at": {
+   "5": 3.570689122922228,
+   "10": 4.974689863345587
+  },
+  "improvement": 4.71509992306676,
+  "cost_usd": 4.892,
+  "nodes": 13,
+  "minutes_to_best": 45.5,
+  "stop": "budget pace: $0.11 left < typical iteration $0.38",
+  "_source": "runs/ablation-paradigm"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "fixes",
+  "seed": "s2",
+  "baseline": 0.9435669234959029,
+  "best": 62.36836214886073,
+  "at": {
+   "5": 3.582245940961843,
+   "10": 4.49127292434931
+  },
+  "improvement": 4.191146115539487,
+  "cost_usd": 4.954,
+  "nodes": 16,
+  "minutes_to_best": 56.6,
+  "stop": "budget nearly exhausted ($0.05 left)",
+  "_source": "runs/ablation-paradigm"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "fixes",
+  "seed": "s3",
+  "baseline": 0.946801277227081,
+  "best": 62.204901517253866,
+  "at": {
+   "5": 3.4451993422255067,
+   "10": 3.5508622702170203
+  },
+  "improvement": 4.185099851518256,
+  "cost_usd": 4.824,
+  "nodes": 17,
+  "minutes_to_best": 46.5,
+  "stop": "budget pace: $0.18 left < typical iteration $0.28",
+  "_source": "runs/ablation-paradigm"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "long.full",
+  "seed": "s0",
+  "baseline": 0.9840048948253206,
+  "best": 1089.4373292285131,
+  "at": {
+   "5": 5.5631170747357395,
+   "10": 5.5631170747357395,
+   "25": 7.012051198917119
+  },
+  "improvement": 7.00954103774937,
+  "cost_usd": 4.789,
+  "nodes": 25,
+  "minutes_to_best": 67.2,
+  "stop": "iteration limit (25)",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "long.full",
+  "seed": "s1",
+  "baseline": 0.9732290506270758,
+  "best": 608.245449985337,
+  "at": {
+   "5": 6.049011844513307,
+   "10": 6.248320891956807
+  },
+  "improvement": 6.437714319029266,
+  "cost_usd": 4.796,
+  "nodes": 18,
+  "minutes_to_best": 52.0,
+  "stop": "budget pace: $0.20 left < typical iteration $0.27",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "long.full",
+  "seed": "s2",
+  "baseline": 0.9964204356108312,
+  "best": 425.18970862581455,
+  "at": {
+   "5": 5.711100447524888,
+   "10": 6.025395978456225
+  },
+  "improvement": 6.056121428926326,
+  "cost_usd": 4.796,
+  "nodes": 18,
+  "minutes_to_best": 42.5,
+  "stop": "budget pace: $0.20 left < typical iteration $0.27",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "long.full",
+  "seed": "s3",
+  "baseline": 0.9717141520169292,
+  "best": 1193.5199647521429,
+  "at": {
+   "5": 6.527901576272401,
+   "10": 6.577767536382816,
+   "25": 7.1044429339959745
+  },
+  "improvement": 7.113355773601385,
+  "cost_usd": 4.734,
+  "nodes": 25,
+  "minutes_to_best": 73.3,
+  "stop": "iteration limit (25)",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "long.greedy",
+  "seed": "s0",
+  "baseline": 0.9911981321640613,
+  "best": 449.0521833149555,
+  "at": {
+   "5": 5.856158403642979,
+   "10": 5.912014519120149
+  },
+  "improvement": 6.115979935268337,
+  "cost_usd": 4.96,
+  "nodes": 18,
+  "minutes_to_best": 57.6,
+  "stop": "budget nearly exhausted ($0.04 left)",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "long.greedy",
+  "seed": "s1",
+  "baseline": 0.9864251943618051,
+  "best": 560.6484791510981,
+  "at": {
+   "5": 6.228923748844301,
+   "10": 6.33984535975493
+  },
+  "improvement": 6.342761897979078,
+  "cost_usd": 5.005,
+  "nodes": 15,
+  "minutes_to_best": 39.6,
+  "stop": "budget exhausted before implementer (remaining $-0.01)",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "long.greedy",
+  "seed": "s2",
+  "baseline": 0.9782004511868956,
+  "best": 581.6717933473691,
+  "at": {
+   "5": 6.343663804022408,
+   "10": 6.376263016737359
+  },
+  "improvement": 6.387947029342305,
+  "cost_usd": 4.835,
+  "nodes": 18,
+  "minutes_to_best": 27.3,
+  "stop": "budget pace: $0.17 left < typical iteration $0.27",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-ode-brusselator",
+  "variant": "long.greedy",
+  "seed": "s3",
+  "baseline": 0.9860682781321138,
+  "best": 1724.8982004498096,
+  "at": {
+   "5": 7.002930782561401,
+   "10": 7.283833436468995
+  },
+  "improvement": 7.466952992670571,
+  "cost_usd": 4.853,
+  "nodes": 17,
+  "minutes_to_best": 69.3,
+  "stop": "budget pace: $0.15 left < typical iteration $0.29",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "long.full",
+  "seed": "s0",
+  "baseline": 0.9458202062477374,
+  "best": 63.00841726863,
+  "at": {
+   "5": 3.542265231226146,
+   "10": 3.595279599733322
+  },
+  "improvement": 4.198971109719344,
+  "cost_usd": 4.909,
+  "nodes": 22,
+  "minutes_to_best": 59.5,
+  "stop": "budget nearly exhausted ($0.09 left)",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "long.full",
+  "seed": "s1",
+  "baseline": 0.9494724083359336,
+  "best": 21.44908789751139,
+  "at": {
+   "5": 3.5217220160895994,
+   "10": 3.5457088806881623
+  },
+  "improvement": 3.1175309305126118,
+  "cost_usd": 4.833,
+  "nodes": 21,
+  "minutes_to_best": 46.6,
+  "stop": "budget pace: $0.17 left < typical iteration $0.23",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "long.full",
+  "seed": "s2",
+  "baseline": 0.9441512545455533,
+  "best": 22.751616077309357,
+  "at": {
+   "5": 3.516520037503863,
+   "10": 3.5869930914889165
+  },
+  "improvement": 3.1821050776380657,
+  "cost_usd": 4.896,
+  "nodes": 22,
+  "minutes_to_best": 40.8,
+  "stop": "budget pace: $0.10 left < typical iteration $0.22",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "long.full",
+  "seed": "s3",
+  "baseline": 0.9368138368836659,
+  "best": 22.927129916067106,
+  "at": {
+   "5": 3.5324368460759383,
+   "10": 3.5431640110006524
+  },
+  "improvement": 3.197591618270726,
+  "cost_usd": 4.857,
+  "nodes": 21,
+  "minutes_to_best": 41.9,
+  "stop": "budget pace: $0.14 left < typical iteration $0.23",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "long.greedy",
+  "seed": "s0",
+  "baseline": 0.9407612936092843,
+  "best": 65.04992639381881,
+  "at": {
+   "5": 3.7725567009106373,
+   "10": 4.724577939776583
+  },
+  "improvement": 4.23622091810656,
+  "cost_usd": 4.82,
+  "nodes": 14,
+  "minutes_to_best": 33.9,
+  "stop": "budget pace: $0.18 left < typical iteration $0.34",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "long.greedy",
+  "seed": "s1",
+  "baseline": 0.9414177274730481,
+  "best": 21.612214872943458,
+  "at": {
+   "5": 3.5823687187956925,
+   "10": 3.605222012117177
+  },
+  "improvement": 3.1336269774549894,
+  "cost_usd": 4.904,
+  "nodes": 23,
+  "minutes_to_best": 38.3,
+  "stop": "budget nearly exhausted ($0.10 left)",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "long.greedy",
+  "seed": "s2",
+  "baseline": 0.9382348558082557,
+  "best": 74.86554639342084,
+  "at": {
+   "5": 3.583260853026786,
+   "10": 4.668811019348583
+  },
+  "improvement": 4.379448771934835,
+  "cost_usd": 4.854,
+  "nodes": 13,
+  "minutes_to_best": 57.8,
+  "stop": "budget pace: $0.15 left < typical iteration $0.37",
+  "_source": "runs/ablation-long"
+ },
+ {
+  "benchmark": "at-pagerank",
+  "variant": "long.greedy",
+  "seed": "s3",
+  "baseline": 0.9369423559824918,
+  "best": 60.677709228601046,
+  "at": {
+   "5": 3.4700050632859982,
+   "10": 3.546012033738649
+  },
+  "improvement": 4.170709920495357,
+  "cost_usd": 4.975,
+  "nodes": 19,
+  "minutes_to_best": 50.0,
+  "stop": "budget exhausted before implementer (remaining $0.03)",
+  "_source": "runs/ablation-long"
+ }
+]

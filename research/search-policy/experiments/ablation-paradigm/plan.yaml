@@ -1,0 +1,18 @@
+id: ablation-paradigm
+experiment: experiments/ablation-paradigm.yaml
+sources:
+  - {dir: runs/ablation-paradigm}
+  - {dir: runs/ablation-long, prefix: "long.", historical: true}
+claims:   # the rule of experiments/ablation-paradigm-plan.md
+  - id: FIXES-noregress-end
+    text: "the paradigm-switch fixes do not make greedy worse by more than 0.3 log at the end of a run"
+    compare: {a: fixes, b: long.greedy}
+    rule: {type: threshold, fail_below: -0.3}
+  - id: FIXES-noregress-10
+    text: "the paradigm-switch fixes do not make greedy worse by more than 0.3 log after 10 candidates"
+    compare: {a: fixes, b: long.greedy, at: 10}
+    rule: {type: threshold, fail_below: -0.3}
+  - id: FIXES-better
+    text: "the paradigm-switch fixes improve greedy at the end of a run (reported, not claimed)"
+    compare: {a: fixes, b: long.greedy}
+    rule: {type: superiority}

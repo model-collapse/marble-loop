@@ -1,0 +1,16 @@
+id: ablation-m5
+experiment: experiments/ablation-m5.yaml
+sources: [{dir: runs/ablation-m5, prefix: "m5."}]
+claims:
+  - id: M5-greedy
+    text: "full MARBLE (MCTS + lessons + time penalty) beats greedy at ~5 iterations"
+    compare: {a: m5.full, b: m5.greedy}
+    rule: {type: superiority}
+  - id: M5-lessons
+    text: "lessons help at ~5 iterations (full beats no_lessons)"
+    compare: {a: m5.full, b: m5.no_lessons}
+    rule: {type: superiority}
+  - id: M5-time-penalty
+    text: "the MARS time penalty helps at ~5 iterations (full beats no_time_penalty)"
+    compare: {a: m5.full, b: m5.no_time_penalty}
+    rule: {type: superiority}

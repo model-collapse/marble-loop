@@ -731,7 +731,7 @@ Next ablation should be long (>= 25 iterations), on benchmarks with headroom onl
 **Ablation ablation-long (2026-11-29; 16 runs, $77.82; experiments/ablation-long-results.md).**
 full vs greedy on AlgoTune ode_brusselator and pagerank, 4 seeds, <= 25 iterations / $5 per run (mean 19.3
 iterations, mostly budget-limited). Paired full - greedy in log-improvement: after 5 candidates -0.23 (se 0.08),
-after 10 -0.47 (se 0.16) — **greedy significantly ahead early**; final -0.24, 95% CI [-0.78, +0.30] —
+after 10 -0.47 (se 0.16) — **greedy significantly ahead early** [CORRECTED 2026-11-30: that was a seed-paired analysis, which LLM runs do not justify; stratified and Holm-corrected it is -0.47, se 0.24, p_adj 0.10 = inconclusive; research/search-policy/report.md]; final -0.24, 95% CI [-0.78, +0.30] —
 inconclusive, leaning greedy. pagerank: greedy found the fused compiled power iteration (65-80x) in 3/4 seeds,
 full in 1/4; ode_brusselator: full median higher (866x vs 582x) but within seed spread. Equal cost.
 Reading: at ~20 iterations the exploration machinery (root drafts, early branching, lesson tests every 5th

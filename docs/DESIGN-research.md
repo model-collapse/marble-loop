@@ -1,6 +1,6 @@
 # Design: the research layer (MARBLE → research engine)
 
-Status: draft v0.1 · 2026-11-29 · builds on DESIGN.md (the optimizer: runs, campaigns, experiments)
+Status: v0.2 · 2026-11-30 (R1, R2 implemented) · builds on DESIGN.md (the optimizer: runs, campaigns, experiments)
 
 ## 1. Why
 
@@ -119,7 +119,7 @@ against, and citations in the report. Always marked as external context, never a
 | Phase | Deliverable | Notes |
 |---|---|---|
 | R1 | **ablate-best**: per-change contribution of a run's best patch, with repeats and CIs | deterministic core, small LLM part; immediately useful on existing runs |
-| R2 | claims / evidence / findings store; deterministic analyst (paired stats, bootstrap CIs, power); pre-registered `compare` experiments | first use: re-analyse ablation-m5 + ablation-long as a pre-registered comparison |
+| R2 | claims / evidence / findings store; deterministic analyst (paired stats, bootstrap CIs, power); pre-registered `compare` experiments | **done 2026-11-30** (marble/stats.py, marble/research.py; `marble research new/register/run/analyze/report/status/deviate`). First use: research/search-policy (4 experiments; paradigm pre-registered via git, others post-hoc). |
 | R3 | Research Director loop with approvals and value-of-information scheduling | end-to-end on one question |
 | R4 | project knowledge base (promotion of confirmed lessons, retrieval in runs) | |
 | R5 | literature grounding and paper-style write-up | |
