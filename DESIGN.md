@@ -434,8 +434,12 @@ code that reads the Python lists directly. Three fixes, each a RunConfig flag (d
    request (dominant remaining cost, share, why variants of the current mechanism cannot remove it, mechanisms
    at a different level), and the Planner gets an ESCALATE directive built from it.
 
-Validation: offline replay of the planner at the final plateau of the 5 stalled runs, fixes off vs on
-(experiments/replay_plateau.py); then a small live check if the replay shows signal.
+Validation: offline replay at the final plateau of the 5 stalled runs ($5.60): winning mechanism chosen
+7/10 with the fixes vs 3/10 without; Python-level variants 0/10 vs 5/10 (unblinded hand classification).
+Live check ablation-paradigm (8 runs, pre-registered, vs ablation-long greedy): end +0.39 (se 0.25), at 10
+candidates +0.37 (se 0.29), pagerank ≥ 60× in 4/4 vs 3/4; mechanics passed (re-analysis in 6/8 runs) -> fixes
+stay ON by default. Not claimed as an improvement (within ~1.6 se); escalation preceded the switch in 2 of 4
+pagerank runs. Open checks: multithreaded kernel fairness, ode "limit cycle period skipping".
 
 ---
 
