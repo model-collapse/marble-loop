@@ -29,6 +29,9 @@ leaderboard numbers until checked with the benchmark's official evaluator.
   genuinely different approach families are drafted. Opt-in: `exploit` (greedy + plateau-triggered branches)
   and budget-aware MCTS (`G · (t/L)^w`, Thompson sampling over families) for long runs. The default is chosen
   from our ablations (greedy ≥ MCTS at ~20 iterations) and a literature review: docs/literature-search-policy.md.
+- **Paradigm switching**: one failed attempt is recorded as a note about that implementation, not a verdict; a
+  per-family ledger (promising / retry / open / saturated / closed) is shown to the planner; on a plateau the
+  analyst re-measures the remaining floor and the planner must change the mechanism (DESIGN.md §5.6).
 - **Roles**: Analyst (measured facts, from profilers like `nsys`/`ncu`), Planner (one targeted change,
   cites lessons), Implementer, Debugger, Reflector — each an isolated headless `claude -p` worker with an
   explicit tool list, a $ cap, a timeout and an edit guard that only allows editable files.
