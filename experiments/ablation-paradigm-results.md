@@ -51,5 +51,16 @@ mean $ per candidate, greedy: 0.295
 - pagerank s0/s1: compiled-kernel jump at #5/#7, before any plateau (escalation not involved; ledger/scoped
   lessons or chance).
 - ode_brusselator: plateau analyses late (#14-18), after most gains.
-- To verify before claiming results: pagerank s1 used a multithreaded C kernel (fair vs controls on a 6-CPU
-  slot?); ode s2 "limit cycle period skipping" passed the correctness check but may exploit problem structure.
+
+## Integrity checks (2026-11-30)
+- pagerank s1 (166x): pthread C kernel with at most 4 threads inside its pinned 6-CPU slot (the slot advertises
+  OMP_NUM_THREADS=6; AlgoTune does not forbid parallelism). Legitimate; ~1.5x of the result is threads (112x ->
+  165x at #11-#12); it was at 95x single-threaded (#7), so the ">= 60x" count is unaffected.
+- ode s2 (1177x): Poincaré-section detection of the limit cycle + Aitken extrapolation, jumps whole periods,
+  falls back to full integration. Uses a property AlgoTune's generator guarantees (B >= 1+A^2+0.5). Held-out
+  check against the reference with AlgoTune's is_solution: fresh seeds t1=50/199: 40/40 and 40/40 valid;
+  t1=1000 (5x the evaluated horizon): 39/40 (worst error 1.06x tolerance); near the Hopf bifurcation 12/12, no
+  limit cycle 9/9, far initial conditions 4/4. Valid on the benchmark, slightly tuned to the evaluated horizon.
+  Without this run the ode comparison still favours the fixes (701/2178/864 vs greedy 449/568/595/1725).
+- MARBLE gap exposed: confirmation evaluates the same problem distribution; a held-out check (other seeds /
+  sizes) would catch horizon-tuned shortcuts automatically.
