@@ -134,6 +134,8 @@ class Director:
     def spent(self) -> float:
         """Spend of this research question: actual cost of experiments registered under it (post-hoc
         re-analyses of earlier work do not count); the estimate while an experiment has not been analysed."""
+        from . import prices as P
+        pdata = P.load()
         total = 0.0
         for e in self.r.db.execute("SELECT id, prereg, status, cost_estimate FROM experiments"):
             if e["prereg"] == "post-hoc":
@@ -145,6 +147,10 @@ class Director:
                 total += sum(x.get("cost_usd") or 0 for x in json.loads(data.read_text()) if x.get("_source") in new)
             else:
                 total += e["cost_estimate"] or 0
+            if P.counts(pdata):                    # the user counts machine time toward budgets
+                for d in new:
+                    c = P.actual_compute_usd(self.r._resolve(d), pdata)
+                    total += c or 0
         return total
 
     def remaining(self) -> float | None:
@@ -258,8 +264,12 @@ class Director:
         if est["compute_usd"] is None:
             warns.append("compute cost unknown: run `marble prices discover` and answer its questions")
         rem = self.remaining()
-        if rem is not None and num["cost_usd"] > rem + 1e-9:
-            errs.append(f"cost ${num['cost_usd']:.0f} exceeds the remaining budget ${rem:.0f}")
+        charge = num["cost_usd"]
+        if P.counts(P.load()) and est["total_usd"] is not None:
+            charge = est["total_usd"]              # machine time counts toward the budget (user setting)
+        num["budget_charge_usd"] = charge
+        if rem is not None and charge > rem + 1e-9:
+            errs.append(f"cost ${charge:.0f} exceeds the remaining budget ${rem:.0f}")
         # the rationale must not contradict the computed cost
         text = p.get("rationale") or ""
         for m in re.finditer(r"\$\s?(\d+(?:\.\d+)?)", text):
@@ -462,7 +472,7 @@ def proposal_md(rec: dict) -> str:
          f"{p.get('seeds')} seed(s) = {num.get('runs')} runs; per run {p.get('per_run')}",
          f"- variants: {p.get('variants')}",
          f"- controls: {[c['experiment'] for c in p.get('controls', []) or []] or '-'}",
-         f"- **cost: up to ${num.get('cost_usd', 0):.0f}** Claude spend (the research budget counts this)"
+         f"- **cost: up to ${num.get('budget_charge_usd', num.get('cost_usd', 0)):.0f}** charged to the research budget"
          + (f"; {num['cost_text']}" if num.get("cost_text") else ""),
          f"- smallest effect of interest: {p.get('smallest_effect_of_interest')} log; "
          + (f"MDE (80% power) {num['mde']:.2f} log" if "mde" in num else "MDE unknown"), "", "## Claims", ""]

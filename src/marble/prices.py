@@ -387,3 +387,26 @@ def estimate_text(e: dict) -> str:
                 f"its questions)")
     return (f"LLM up to ${e['llm_usd']:.0f} + compute ≈ ${e['compute_usd']:.1f} "
             f"(${e['rate_usd_h']:.2f}/h × slot share × hours) = ≈ ${e['total_usd']:.0f}")
+
+
+def counts(data: dict) -> bool:
+    return _v(data, "compute.counts_toward_budget") is True
+
+
+def actual_compute_usd(out_dir: Path, data: dict | None = None) -> float | None:
+    """Machine cost of an experiment that ran: per run (last - first event) hours × rate × its slot's share."""
+    data = load() if data is None else data
+    rate = compute_rate(data)
+    runs = Path(out_dir) / "runs"
+    if rate is None or not runs.exists():
+        return None
+    total = 0.0
+    for ev in runs.glob("*/events.jsonl"):
+        lines = [l for l in ev.read_text().splitlines() if l.strip()]
+        if len(lines) < 2:
+            continue
+        hours = (json.loads(lines[-1])["t"] - json.loads(lines[0])["t"]) / 3600
+        res = ev.parent.parent / f"{ev.parent.name}.resources.yaml"
+        slot = ((yaml.safe_load(res.read_text()) or {}).get("slots") or [{}])[0] if res.exists() else {}
+        total += hours * rate * slot_share(slot, data)
+    return total

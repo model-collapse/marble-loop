@@ -132,3 +132,20 @@ def test_code_drift(tmp_path):
     assert code_drift(tmp_path) is None
     (tmp_path / "code_version.json").write_text(json.dumps({"commit": last_src + "~1"}))
     assert "the comparison measures all of them" in code_drift(tmp_path)
+
+
+def test_machine_time_counts_when_the_user_says_so(research, tmp_path, monkeypatch):
+    from marble import prices
+    f = tmp_path / "prices.yaml"
+    data = {"items": {}}
+    for k, v in (("compute.machine_usd_per_hour", "96"), ("compute.counts_toward_budget", "yes")):
+        prices.set_value(data, k, v)
+    data["items"]["compute.cpus"] = prices.item(96, "vCPU", "discovered")
+    prices.save(data, f)
+    monkeypatch.setenv("MARBLE_PRICES", str(f))
+    d = Director(research, agent_fn=FakeDirector([{"assessment": "a", "proposals": [GOOD], "stop": False}]))
+    rec = d.propose()["proposals"][0]
+    n = rec["numbers"]
+    # 8 runs × 3 h (cap; no measured runs) × $96/h × 1/96 of the machine = $24 machine + $40 Claude
+    assert n["compute_usd"] == pytest.approx(24) and n["budget_charge_usd"] == pytest.approx(64)
+    assert rec["status"] == "invalid" and any("$64 exceeds the remaining budget $60" in e for e in rec["errors"])
