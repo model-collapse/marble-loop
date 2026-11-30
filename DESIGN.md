@@ -753,6 +753,20 @@ cross-run memory of families. Tests: tests/test_explore.py.
 
 ---
 
+### 12.8 Backlog (deferred, in priority order)
+
+1. **Held-out confirmation of new bests** (found 2026-11-30, ablation-paradigm integrity check): new bests
+   are confirmed on the same problem distribution they were optimised on, so shortcuts tuned to it pass (the
+   ode "limit cycle period skipping" solver failed 1/40 fresh problems at 5x the evaluated horizon). Add an
+   optional `heldout` eval mode per benchmark (other seeds / sizes, e.g. AlgoTune generate_problem with unseen
+   seeds and larger n) run on every confirmed best; a failure demotes the best and is reported as an
+   integrity incident. Cost: evaluator time only.
+2. Lighter memory: fewer, comparative lessons injected (literature review §2).
+3. Top-k re-selection at the end of runs on proxy-scored benchmarks (literature review §1).
+4. Operators: profiler/judge feedback quality, targeted refinement (literature review §1).
+5. PyPI release (halted); upstream PRs (AlgoTune #21, KernelBench #185); AlgoTune official evaluator does
+   not time submitted solvers in our setup (§12.7).
+
 ## 13. Open questions
 1. Which **first real benchmark** should be the target (e.g. kernel optimization, solver speed-ups,
    training speedrun, or one you already have)?
