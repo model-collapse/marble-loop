@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS evidence (experiment TEXT, claim TEXT, estimate TEXT,
 CREATE TABLE IF NOT EXISTS findings (experiment TEXT, claim TEXT, verdict TEXT, explanation TEXT, diff REAL,
   ci_lo REAL, ci_hi REAL, p REAL, p_adj REAL, created REAL, PRIMARY KEY (experiment, claim));
 CREATE TABLE IF NOT EXISTS deviations (experiment TEXT, text TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS notes (experiment TEXT, role TEXT, text TEXT, unverified TEXT, extra TEXT, created REAL);
 """
 
 
@@ -85,6 +86,25 @@ class Research:
         (d / "research.json").write_text(json.dumps({"question": question, "scope": scope, "budget_usd": budget_usd,
                                                      "created": time.time()}, indent=2))
         return Research(d)
+
+    def set_scope(self, *, benchmarks: list[str] | None = None, budget_usd: float | None = None,
+                  approve_below_usd: float | None = None, scope: str | None = None) -> dict:
+        if benchmarks is not None:
+            self.meta["benchmarks"] = benchmarks
+        if budget_usd is not None:
+            self.meta["budget_usd"] = budget_usd
+        if approve_below_usd is not None:
+            self.meta["approve_below_usd"] = approve_below_usd
+        if scope is not None:
+            self.meta["scope"] = scope
+        (self.dir / "research.json").write_text(json.dumps(self.meta, indent=2))
+        return self.meta
+
+    def add_note(self, eid: str, role: str, text: str, unverified: list[str] | None = None,
+                 extra: dict | None = None) -> None:
+        self.db.execute("INSERT INTO notes VALUES (?,?,?,?,?,?)", (eid, role, text, json.dumps(unverified or []),
+                                                                    json.dumps(extra or {}), time.time()))
+        self.db.commit()
 
     # ------------------------------------------------------------------ helpers
     def _resolve(self, p: str) -> Path:
@@ -301,6 +321,13 @@ class Research:
         devs = self.db.execute("SELECT * FROM deviations ORDER BY created").fetchall()
         if devs:
             L += ["", "## Deviations and notes", ""] + [f"- {d['experiment']}: {d['text']}" for d in devs]
+        notes = self.db.execute("SELECT * FROM notes ORDER BY created").fetchall()
+        if notes:
+            L += ["", "## Interpretations (LLM; the Findings table is authoritative)", ""]
+            for n in notes:
+                bad = json.loads(n["unverified"] or "[]")
+                L.append(f"- **{n['experiment']}** ({n['role']}): {n['text']}"
+                         + (f" ⚠ numbers not found in the findings: {', '.join(bad)}" if bad else ""))
         hist = set()
         for e in st["experiments"]:
             for s in self.load_plan(e["id"]).get("sources", []):

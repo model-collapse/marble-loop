@@ -1,0 +1,22 @@
+id: ablation-fixes-m5
+experiment: /home/ubuntu/autoresearch/research/search-policy/proposals/ablation-fixes-m5/experiment.yaml
+sources:
+- dir: runs/research/search-policy-ablation-fixes-m5
+- dir: runs/ablation-m5
+  prefix: ablation-m5.
+  historical: true
+claims:
+- id: M5-FIXES-noregress
+  text: With the fixes on, greedy is not worse than plain greedy (ablation-m5.greedy)
+    by more than 0.3 log at about 8 iterations.
+  compare:
+    a: fixes
+    b: ablation-m5.greedy
+    at: end
+  rule:
+    type: noninferiority
+    margin: 0.3
+alpha: 0.05
+pilot:
+- dir: runs/ablation-m5
+seeds_per_cell: 2

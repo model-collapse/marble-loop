@@ -1,0 +1,21 @@
+id: fixes-m5-concurrent
+experiment: /home/ubuntu/autoresearch/research/search-policy/proposals/fixes-m5-concurrent/experiment.yaml
+sources:
+- dir: runs/research/search-policy-fixes-m5-concurrent
+claims:
+- id: M5-FIXES-noregress
+  text: With the paradigm-switch fixes on (family_ledger, escalate_on_plateau, scoped_lessons),
+    greedy is not worse than plain greedy on the same code by more than 0.3 log after
+    about 8 iterations on the in-scope ablation-m5 AlgoTune tasks (pagerank, ode_brusselator,
+    count_connected_components).
+  compare:
+    a: fixes
+    b: plain
+    at: end
+  rule:
+    type: noninferiority
+    margin: 0.3
+alpha: 0.05
+pilot:
+- dir: runs/ablation-m5
+seeds_per_cell: 3

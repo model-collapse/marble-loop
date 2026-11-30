@@ -88,12 +88,23 @@ def _slots(exp: dict, needs_gpu: bool) -> list[dict]:
             for k in range(max(1, len(avail) // per))]
 
 
+def code_version() -> dict:
+    """The MARBLE commit an experiment runs on (and whether the working tree had uncommitted changes)."""
+    root = Path(__file__).resolve().parents[2]
+    g = lambda *a: subprocess.run(["git", *a], cwd=root, capture_output=True, text=True)
+    sha = g("rev-parse", "HEAD")
+    dirty = g("status", "--porcelain", "--", "src", "benchmarks")
+    return {"commit": sha.stdout.strip() if sha.returncode == 0 else None,
+            "dirty": bool(dirty.stdout.strip()) if dirty.returncode == 0 else None, "recorded": time.time()}
+
+
 def run(exp_path: Path, out: Path, env: dict | None = None, poll_s: float = 5.0) -> dict:
     exp = load(exp_path)
     cells = matrix(exp, Path(exp_path).resolve().parent)
     out = Path(out).resolve()
     (out / "runs").mkdir(parents=True, exist_ok=True)
     (out / "experiment.yaml").write_text(yaml.safe_dump(exp, sort_keys=False))
+    (out / "code_version.json").write_text(json.dumps(code_version(), indent=2))   # comparability of controls
     queue = list(cells)
     running: dict[str, tuple[subprocess.Popen, dict]] = {}   # slot name -> (process, cell)
     child_env = dict(os.environ, PYTHONUNBUFFERED="1")

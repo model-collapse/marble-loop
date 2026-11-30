@@ -1,0 +1,65 @@
+{
+  "id": "fixes-m5-concurrent",
+  "proposal": {
+    "id": "fixes-m5-concurrent",
+    "rationale": "This decides M5-FIXES-noregress, the only open claim and the only one that could change the default for short runs (whether fixes stay on at ~8 iterations). It addresses the human's review in two ways. First, the control is plain greedy on the current code, run at the same time (family_ledger, escalate_on_plateau and scoped_lessons all off), not the stale ablation-m5.greedy. That isolates the fixes from the commits that changed greedy and from model drift. Second, it uses only the 3 in-scope AlgoTune tasks from ablation-m5. The per-run settings match ablation-m5 ($1.5, 1 h, 8 iterations), so that experiment's run-to-run spread is the right pilot. 3 seeds \u00d7 3 tasks \u00d7 2 variants = 18 runs, at most $27. Two seeds ($18) would give a CI half-width of about 0.28, which leaves a 0.3 margin roughly a coin flip, so it would probably end inconclusive and waste the money.",
+    "smallest_effect_of_interest": 0.3,
+    "benchmarks": [
+      "benchmarks/algotune/tasks/at-pagerank",
+      "benchmarks/algotune/tasks/at-ode-brusselator",
+      "benchmarks/algotune/tasks/at-count-connected-components"
+    ],
+    "seeds": 3,
+    "per_run": {
+      "budget_usd": 1.5,
+      "wall_hours": 1,
+      "max_iterations": 8,
+      "search": "greedy"
+    },
+    "variants": {
+      "fixes": {
+        "family_ledger": true,
+        "escalate_on_plateau": true,
+        "scoped_lessons": true
+      },
+      "plain": {
+        "family_ledger": false,
+        "escalate_on_plateau": false,
+        "scoped_lessons": false
+      }
+    },
+    "claims": [
+      {
+        "id": "M5-FIXES-noregress",
+        "text": "With the paradigm-switch fixes on (family_ledger, escalate_on_plateau, scoped_lessons), greedy is not worse than plain greedy on the same code by more than 0.3 log after about 8 iterations on the in-scope ablation-m5 AlgoTune tasks (pagerank, ode_brusselator, count_connected_components).",
+        "compare": {
+          "a": "fixes",
+          "b": "plain",
+          "at": "end"
+        },
+        "rule": {
+          "type": "noninferiority",
+          "margin": 0.3
+        }
+      }
+    ],
+    "controls": [],
+    "pilot_experiments": [
+      "ablation-m5"
+    ]
+  },
+  "errors": [],
+  "warnings": [
+    "rationale mentions $18, but the computed cost is $27; the computed numbers are authoritative",
+    "underpowered: MDE 0.44 log > smallest effect of interest 0.30; needs ~7 seeds per cell (\u2248 $63)"
+  ],
+  "numbers": {
+    "runs": 18,
+    "cost_usd": 27.0,
+    "projected_se": 0.15645497925152882,
+    "mde": 0.43832426987108314,
+    "seeds_needed": 7
+  },
+  "status": "proposed",
+  "created": 1796019832.3078313
+}

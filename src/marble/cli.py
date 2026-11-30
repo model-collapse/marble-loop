@@ -457,6 +457,66 @@ def cmd_research_deviate(args) -> int:
     return 0
 
 
+def cmd_research_scope(args) -> int:
+    m = _research(args).set_scope(benchmarks=args.benchmarks.split(",") if args.benchmarks else None,
+                                  budget_usd=args.budget_usd, approve_below_usd=args.approve_below_usd, scope=args.scope)
+    print(json.dumps({k: m.get(k) for k in ("scope", "benchmarks", "budget_usd", "approve_below_usd")}, indent=2))
+    return 0
+
+
+def cmd_research_direct(args) -> int:
+    from .director import Director
+    d = Director(_research(args))
+    out = d.propose(note=args.note or "")
+    print(f"assessment: {out['assessment']}\n")
+    for rec in out["proposals"]:
+        n = rec["numbers"]
+        print(f"proposal {rec['id']} [{rec['status']}]: {n.get('runs')} runs, up to ${n.get('cost_usd', 0):.0f}"
+              + (f", MDE {n['mde']:.2f} log" if "mde" in n else ""))
+        for e in rec["errors"]:
+            print(f"  ✗ {e}")
+        for w in rec["warnings"]:
+            print(f"  ⚠ {w}")
+        print(f"  details: {d.dir / rec['id'] / 'proposal.md'}")
+    for x in out["needs"]:
+        print(f"needs (not created): {x}")
+    if out["stop"]:
+        print(f"director suggests stopping: {out['stop_reason']}")
+    rem = d.remaining()
+    print(f"(director call ${out['cost_usd']:.2f}; remaining research budget "
+          f"{'unlimited' if rem is None else f'${rem:.2f}'}; approve with `marble research approve {args.dir} <id>`)")
+    return 0
+
+
+def cmd_research_proposals(args) -> int:
+    from .director import Director
+    for rec in Director(_research(args)).proposals():
+        n = rec["numbers"]
+        print(f"{rec['id']:32} {rec['status']:9} {n.get('runs')} runs  ${n.get('cost_usd', 0):.0f}"
+              + (f"  MDE {n['mde']:.2f}" if "mde" in n else "") + ("  ERRORS" if rec["errors"] else ""))
+    return 0
+
+
+def cmd_research_approve(args) -> int:
+    from .director import Director
+    r = _research(args)
+    reg = Director(r).approve(args.proposal)
+    print(f"approved and registered {reg['id']}: {reg['prereg']}; up to ${reg['cost_estimate'] or 0:.0f}")
+    if args.run:
+        return r.run(reg["id"])
+    print(f"run with `marble research run {args.dir} {reg['id']}`")
+    return 0
+
+
+def cmd_research_interpret(args) -> int:
+    from .director import Director
+    out = Director(_research(args)).interpret(args.experiment)
+    print(out["interpretation"])
+    if out["unverified_numbers"]:
+        print(f"⚠ numbers not found in the findings: {', '.join(out['unverified_numbers'])}")
+    return 0
+
+
 def cmd_run_status(args) -> int:
     from .runstate import RunState
 
@@ -631,6 +691,29 @@ def build_parser() -> argparse.ArgumentParser:
         sp = rsh.add_parser(name)
         sp.add_argument("dir")
         sp.set_defaults(func=fn)
+    sc = rsh.add_parser("scope", help="set the benchmark allowlist, budget and approval threshold")
+    sc.add_argument("dir")
+    sc.add_argument("--benchmarks", help="comma-separated benchmark directories the Director may use")
+    sc.add_argument("--budget-usd", type=float)
+    sc.add_argument("--approve-below-usd", type=float)
+    sc.add_argument("--scope")
+    sc.set_defaults(func=cmd_research_scope)
+    di = rsh.add_parser("direct", help="Research Director: assess and propose experiments (needs approval)")
+    di.add_argument("dir")
+    di.add_argument("--note", help="guidance for the Director")
+    di.set_defaults(func=cmd_research_direct)
+    pp = rsh.add_parser("proposals", help="list the Director's proposals")
+    pp.add_argument("dir")
+    pp.set_defaults(func=cmd_research_proposals)
+    apv = rsh.add_parser("approve", help="approve a proposal: register (pre-register) its plan")
+    apv.add_argument("dir")
+    apv.add_argument("proposal")
+    apv.add_argument("--run", action="store_true", help="also run the experiment now")
+    apv.set_defaults(func=cmd_research_approve)
+    it = rsh.add_parser("interpret", help="Director's reading of an analysed experiment (numbers are checked)")
+    it.add_argument("dir")
+    it.add_argument("experiment")
+    it.set_defaults(func=cmd_research_interpret)
     dv = rsh.add_parser("deviate", help="record a deviation from a registered plan")
     dv.add_argument("dir")
     dv.add_argument("experiment")

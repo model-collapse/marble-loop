@@ -1,0 +1,107 @@
+name: search-policy-ablation-fixes-m5
+benchmarks:
+- /home/ubuntu/autoresearch/benchmarks/algotune/tasks/at-pagerank
+- /home/ubuntu/autoresearch/benchmarks/algotune/tasks/at-ode-brusselator
+- /home/ubuntu/autoresearch/benchmarks/algotune/tasks/at-count-connected-components
+seeds:
+- 0
+- 1
+per_run:
+  budget_usd: 1.5
+  wall_hours: 1
+  max_iterations: 8
+variants:
+  fixes:
+    search: greedy
+    family_ledger: true
+    escalate_on_plateau: true
+    scoped_lessons: true
+slots:
+- name: cpu0
+  launcher: local
+  gpus: []
+  cpus: 6
+  cpu_ids:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+- name: cpu1
+  launcher: local
+  gpus: []
+  cpus: 6
+  cpu_ids:
+  - 6
+  - 7
+  - 8
+  - 9
+  - 10
+  - 11
+- name: cpu2
+  launcher: local
+  gpus: []
+  cpus: 6
+  cpu_ids:
+  - 12
+  - 13
+  - 14
+  - 15
+  - 16
+  - 17
+- name: cpu3
+  launcher: local
+  gpus: []
+  cpus: 6
+  cpu_ids:
+  - 18
+  - 19
+  - 20
+  - 21
+  - 22
+  - 23
+- name: cpu4
+  launcher: local
+  gpus: []
+  cpus: 6
+  cpu_ids:
+  - 24
+  - 25
+  - 26
+  - 27
+  - 28
+  - 29
+- name: cpu5
+  launcher: local
+  gpus: []
+  cpus: 6
+  cpu_ids:
+  - 30
+  - 31
+  - 32
+  - 33
+  - 34
+  - 35
+- name: cpu6
+  launcher: local
+  gpus: []
+  cpus: 6
+  cpu_ids:
+  - 36
+  - 37
+  - 38
+  - 39
+  - 40
+  - 41
+- name: cpu7
+  launcher: local
+  gpus: []
+  cpus: 6
+  cpu_ids:
+  - 42
+  - 43
+  - 44
+  - 45
+  - 46
+  - 47

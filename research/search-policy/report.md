@@ -17,6 +17,7 @@
 | FIXES-better | the paradigm-switch fixes improve greedy at the end of a run (reported, not claimed) | **inconclusive** |
 | FIXES-noregress-10 | the paradigm-switch fixes do not make greedy worse by more than 0.3 log after 10 candidates | **supported** |
 | FIXES-noregress-end | the paradigm-switch fixes do not make greedy worse by more than 0.3 log at the end of a run | **supported** |
+| M5-FIXES-noregress | With the paradigm-switch fixes on (family_ledger, escalate_on_plateau, scoped_lessons), greedy is not worse than plain greedy by more than 0.3 log after about 8 iterations on the six ablation-m5 tasks. | **open** |
 
 ## Findings
 

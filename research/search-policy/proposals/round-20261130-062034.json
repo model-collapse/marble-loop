@@ -1,0 +1,67 @@
+{
+  "output": {
+    "assessment": "What we know so far:\n\n- **Greedy versus full MARBLE (MCTS + lessons + time penalty).** No comparison is decided. At about 5 iterations the difference is -0.06 log [-0.26, +0.14] (M5-greedy). At the end of about 20-iteration runs it is -0.24 [-0.78, +0.30] (LONG-greedy). After 10 candidates it is -0.47 [-0.95, +0.002] (LONG-greedy-early). Every point estimate is negative, meaning full MARBLE did worse than greedy. Nothing supports MCTS, and greedy is simpler and cheaper.\n- **Lessons and time penalty at about 5 iterations.** Both are inconclusive, with point estimates slightly negative: -0.20 for lessons (M5-lessons) and -0.03 for the time penalty (M5-time-penalty).\n- **Exploit-first.** It is ruled out as the default. After 10 candidates it is clearly worse than greedy (EXPLOIT-noregress-10 refuted, -0.45 [-0.89, -0.01]). By the end of a run it has caught up (EXPLOIT-noregress-end supported).\n- **Paradigm-switch fixes on top of greedy.** These are the family ledger, escalate-on-plateau and scoped lessons. At 10 candidates and at about 20 iterations they are not worse than plain greedy (FIXES-noregress-10 and FIXES-noregress-end supported). They may help (+0.39, FIXES-better), but that is inconclusive. This rests on historical controls from ablation-long, so model drift between days is an unmeasured confounder.\n\nSo the current default (greedy with the fixes on) is the best-supported choice for about 10-25 iterations.\n\nWhat is not known:\n\n1. **Whether the fixes are safe in short runs.** They have never been run at about 5-8 iterations, which is the short end of the question's range. Escalate-on-plateau and the family ledger could use up early iterations. This is the one gap that could change the default, and it is cheap to close.\n2. **Whether the fixes really help (+0.39), and whether MCTS with the fixes would beat greedy with the fixes.** Effects of 0.3-0.4 log would need roughly 4x the seeds of earlier designs. That is far beyond the $41 left at about $5 per long run.\n3. **Whether any of this holds on tasks we never tuned on.** No held-out benchmarks have been tested.",
+    "needs": [
+      "Deciding the +0.39 fixes effect (FIXES-better) or MCTS versus greedy at about 0.3 log over long runs needs about 16 seeds per cell. That is about $160+, well over the $41 left.",
+      "Held-out confirmation of the default on tasks we never tuned on (DESIGN backlog item) needs both arms run on new tasks, so it cannot reuse historical controls. That is about $5 x 2 arms x 4 seeds x the number of tasks."
+    ],
+    "new_claims": [
+      {
+        "id": "M5-FIXES-noregress",
+        "text": "With the paradigm-switch fixes on (family_ledger, escalate_on_plateau, scoped_lessons), greedy is not worse than plain greedy by more than 0.3 log after about 8 iterations on the six ablation-m5 tasks."
+      }
+    ],
+    "proposals": [
+      {
+        "id": "ablation-fixes-m5",
+        "rationale": "Decides M5-FIXES-noregress, the only open question that could change the default (greedy with the fixes on) within the question's range. If the fixes hurt short runs, the default needs a guard based on the iteration budget. The design repeats ablation-m5 exactly: same 6 tasks, 2 seeds, $1.5 per run, 1 hour, 8 iterations. That lets ablation-m5.greedy serve as a historical control, so we only run the fixes arm. Estimated cost is about $18, against $40.95 left. Spread in ablation-m5 was low (CI half-widths of about 0.1-0.3 with 2 seeds across 6 tasks), so a non-inferiority check with a 0.3 margin has a realistic chance of a decisive verdict, unlike any long-horizon superiority test we could afford. Caveat: the control was run on another day, so model drift is a confounder. This is pre-registered with the control known in advance, as in ablation-paradigm.",
+        "smallest_effect_of_interest": 0.3,
+        "benchmarks": [
+          "benchmarks/algotune/tasks/at-pagerank",
+          "benchmarks/algotune/tasks/at-ode-brusselator",
+          "benchmarks/algotune/tasks/at-count-connected-components"
+        ],
+        "seeds": 2,
+        "per_run": {
+          "budget_usd": 1.5,
+          "wall_hours": 1,
+          "max_iterations": 8
+        },
+        "variants": {
+          "fixes": {
+            "search": "greedy",
+            "family_ledger": true,
+            "escalate_on_plateau": true,
+            "scoped_lessons": true
+          }
+        },
+        "controls": [
+          {
+            "experiment": "ablation-m5"
+          }
+        ],
+        "pilot_experiments": [
+          "ablation-m5"
+        ],
+        "claims": [
+          {
+            "id": "M5-FIXES-noregress",
+            "text": "With the fixes on, greedy is not worse than plain greedy (ablation-m5.greedy) by more than 0.3 log at about 8 iterations.",
+            "compare": {
+              "a": "fixes",
+              "b": "ablation-m5.greedy",
+              "at": "end"
+            },
+            "rule": {
+              "type": "noninferiority",
+              "margin": 0.3
+            }
+          }
+        ]
+      }
+    ],
+    "stop": false,
+    "stop_reason": "I propose one cheap experiment: a short-run non-inferiority check of the fixes, about $18 against $40.95 left. Every other open question would need effects of 0.3-0.4 log detected over long runs, which the remaining budget cannot power. After this experiment, stop. Note: the allowlist contains only the AlgoTune tasks. The three KernelBench tasks from ablation-m5 are not on it, so the control comparison is limited to the three AlgoTune tasks that overlap: pagerank, ode_brusselator and count_connected_components. That gives fewer strata, about $9 of runs, and lower power. If the KernelBench tasks can be added to the allowlist, the design should use all six."
+  },
+  "cost_usd": 0.11832799999999999
+}

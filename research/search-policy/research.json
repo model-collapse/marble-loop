@@ -1,6 +1,17 @@
 {
   "question": "Which search configuration should MARBLE use by default for ~5-25-iteration runs?",
   "scope": "AlgoTune ode_brusselator + pagerank (+ m5: 6 AlgoTune/KernelBench tasks); single machine; Claude 5.5 models",
-  "budget_usd": null,
-  "created": 1796018914.2467496
+  "budget_usd": 80.0,
+  "created": 1796018914.2467496,
+  "benchmarks": [
+    "benchmarks/algotune/tasks/at-convolve2d-full-fill",
+    "benchmarks/algotune/tasks/at-count-connected-components",
+    "benchmarks/algotune/tasks/at-ode-brusselator",
+    "benchmarks/algotune/tasks/at-pagerank",
+    "benchmarks/algotune/tasks/at-pca",
+    "benchmarks/algotune/tasks/at-randomized-svd",
+    "benchmarks/algotune/tasks/at-svm",
+    "benchmarks/algotune/tasks/at-water-filling"
+  ],
+  "approve_below_usd": 0.0
 }

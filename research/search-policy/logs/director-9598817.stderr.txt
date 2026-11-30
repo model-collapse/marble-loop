@@ -1,0 +1,1 @@
+strict mode: use allowUnionTypes to allow union type keyword at "#/properties/proposals/items/properties/claims/items/properties/compare/properties/at" (strictTypes)

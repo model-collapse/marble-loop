@@ -1,0 +1,62 @@
+{
+  "output": {
+    "assessment": "**What we know.** Greedy is the default and the paradigm-switch fixes are on by default. The fixes are supported as not making greedy worse by more than 0.3 log, both after 10 candidates and at the end of ~20-iteration runs, on ode_brusselator and pagerank (FIXES-noregress-10: +0.37, CI [-0.19, +0.93]; FIXES-noregress-end: +0.39, CI [-0.10, +0.88]). That evidence uses historical controls from ablation-long, so model drift is unmeasured. Whether the fixes improve results at all (FIXES-better, +0.39) is still inconclusive. No search policy has been shown to beat another in either direction:\n- MCTS ('full') vs greedy is inconclusive at ~5 iterations (M5-greedy), at ~20 iterations (LONG-greedy) and after 10 candidates (LONG-greedy-early). The point estimates favour greedy (-0.06, -0.24, -0.47).\n- Lessons (M5-lessons) and the time penalty (M5-time-penalty) are inconclusive at ~5 iterations.\n- Exploit-first is refuted as no worse than greedy after 10 candidates (EXPLOIT-noregress-10: -0.45), though it is acceptable at the end of a run (EXPLOIT-noregress-end).\n\nSo nothing contradicts the current default: greedy plus fixes.\n\n**What is still open.** M5-FIXES-noregress asks whether the fixes hurt short (~8-iteration) runs, including a task they were never tested on (count_connected_components). The human's review is correct: ablation-m5's greedy arm ran on code that changed greedy itself (the min-families rule now applies to greedy, and the history window changed), so it cannot serve as the control. The fixes are three run-configuration flags, so plain greedy can be rebuilt on current code by turning them off. That gives a control run at the same time on the same code, removing both the code confound and model drift. Only the 3 AlgoTune tasks from ablation-m5 are in scope.\n\n**Value of the experiment is modest.** The prior that the fixes hurt at 8 iterations is low: they were +0.37 after 10 candidates on 2 of the 3 tasks. With max_no_improve=6, escalate_on_plateau may rarely fire within 8 iterations. If the claim were refuted, the default for short runs would flip to fixes off, which is the only decision at stake. I propose the smallest design that has a reasonable chance of deciding this 0.3-log non-inferiority claim. Based on ablation-m5's spread, the CI half-width is about 0.28 at 2 seeds \u00d7 3 tasks and about 0.23 at 3 seeds, so 2 seeds would probably end inconclusive. I propose 3 seeds: 18 runs, at most $27 at the $1.5 per-run cap. That leaves at least $14 of the remaining $40.95. If the system's power calculation says more than 3 seeds are needed for a 0.3 margin, I recommend not running it and stopping with greedy plus fixes as the default, rather than spending most of the remaining budget on one claim.",
+    "needs": [
+      "A controlled MCTS-vs-greedy decision on current code would need more than the remaining budget: at 4 seeds the MDE is about 0.77 log, while the observed effects are 0.06\u20130.47. Leave it unresolved and keep greedy, which is never worse in point estimate and is cheaper.",
+      "The 3 KernelBench tasks from ablation-m5 are out of scope, so the short-horizon claim can only cover 3 AlgoTune tasks, not 6. The claim text should be read as restricted to those 3."
+    ],
+    "new_claims": [],
+    "proposals": [
+      {
+        "id": "fixes-m5-concurrent",
+        "rationale": "This decides M5-FIXES-noregress, the only open claim and the only one that could change the default for short runs (whether fixes stay on at ~8 iterations). It addresses the human's review in two ways. First, the control is plain greedy on the current code, run at the same time (family_ledger, escalate_on_plateau and scoped_lessons all off), not the stale ablation-m5.greedy. That isolates the fixes from the commits that changed greedy and from model drift. Second, it uses only the 3 in-scope AlgoTune tasks from ablation-m5. The per-run settings match ablation-m5 ($1.5, 1 h, 8 iterations), so that experiment's run-to-run spread is the right pilot. 3 seeds \u00d7 3 tasks \u00d7 2 variants = 18 runs, at most $27. Two seeds ($18) would give a CI half-width of about 0.28, which leaves a 0.3 margin roughly a coin flip, so it would probably end inconclusive and waste the money.",
+        "smallest_effect_of_interest": 0.3,
+        "benchmarks": [
+          "benchmarks/algotune/tasks/at-pagerank",
+          "benchmarks/algotune/tasks/at-ode-brusselator",
+          "benchmarks/algotune/tasks/at-count-connected-components"
+        ],
+        "seeds": 3,
+        "per_run": {
+          "budget_usd": 1.5,
+          "wall_hours": 1,
+          "max_iterations": 8,
+          "search": "greedy"
+        },
+        "variants": {
+          "fixes": {
+            "family_ledger": true,
+            "escalate_on_plateau": true,
+            "scoped_lessons": true
+          },
+          "plain": {
+            "family_ledger": false,
+            "escalate_on_plateau": false,
+            "scoped_lessons": false
+          }
+        },
+        "claims": [
+          {
+            "id": "M5-FIXES-noregress",
+            "text": "With the paradigm-switch fixes on (family_ledger, escalate_on_plateau, scoped_lessons), greedy is not worse than plain greedy on the same code by more than 0.3 log after about 8 iterations on the in-scope ablation-m5 AlgoTune tasks (pagerank, ode_brusselator, count_connected_components).",
+            "compare": {
+              "a": "fixes",
+              "b": "plain",
+              "at": "end"
+            },
+            "rule": {
+              "type": "noninferiority",
+              "margin": 0.3
+            }
+          }
+        ],
+        "controls": [],
+        "pilot_experiments": [
+          "ablation-m5"
+        ]
+      }
+    ],
+    "stop": false
+  },
+  "cost_usd": 0.108869
+}

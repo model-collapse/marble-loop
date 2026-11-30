@@ -1,6 +1,6 @@
 # Design: the research layer (MARBLE → research engine)
 
-Status: v0.2 · 2026-11-30 (R1, R2 implemented) · builds on DESIGN.md (the optimizer: runs, campaigns, experiments)
+Status: v0.3 · 2026-11-30 (R1-R3 implemented) · builds on DESIGN.md (the optimizer: runs, campaigns, experiments)
 
 ## 1. Why
 
@@ -120,11 +120,17 @@ against, and citations in the report. Always marked as external context, never a
 |---|---|---|
 | R1 | **ablate-best**: per-change contribution of a run's best patch, with repeats and CIs | deterministic core, small LLM part; immediately useful on existing runs |
 | R2 | claims / evidence / findings store; deterministic analyst (paired stats, bootstrap CIs, power); pre-registered `compare` experiments | **done 2026-11-30** (marble/stats.py, marble/research.py; `marble research new/register/run/analyze/report/status/deviate`). First use: research/search-policy (4 experiments; paradigm pre-registered via git, others post-hoc). |
-| R3 | Research Director loop with approvals and value-of-information scheduling | end-to-end on one question |
+| R3 | Research Director loop with approvals and value-of-information scheduling | **done 2026-11-30** (marble/director.py; `marble research scope/direct/proposals/approve/interpret`). LLM proposes; deterministic validation of scope, config fields, variants, cost vs budget, power (MDE vs smallest effect of interest, seeds needed), rationale-vs-cost consistency and code drift of controls; approval pre-registers. First use on research/search-policy: round 1 proposed a $9 short-run check whose control ran on code 7 commits older (flagged); round 2 (with that review) proposed a concurrent control, which needs ~7 seeds ($63 > $41 left) -> no experiment run. |
 | R4 | project knowledge base (promotion of confirmed lessons, retrieval in runs) | |
 | R5 | literature grounding and paper-style write-up | |
 
-## 11. Open questions
+## 11. Decisions (2026-11-30) and open questions
+
+Decided for v1: every experiment needs explicit approval (`approve_below_usd` = 0); the Director may not
+create benchmarks (it lists them under *needs*); the first target question is research/search-policy.
+Budget is set per question with `marble research scope --budget-usd` (provisional $80 for search-policy).
+
+Original questions:
 
 1. First target question to build around (proposal: "why did Strassen help on the GEMM and does it transfer",
    or "does full MARBLE beat greedy" — the latter reuses the running ablation).
