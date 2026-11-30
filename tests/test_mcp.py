@@ -23,7 +23,7 @@ def finished_run(tmp_path, launcher, monkeypatch):
     shutil.copytree(ROOT / "benchmarks/toy/fit", bench)
     monkeypatch.setattr(search, "run_agent", FakeAgent([(POLY_MODEL, {})]))
     runs = tmp_path / "runs"
-    ctl = Controller(runs / "r1", launcher, RunConfig(benchmark=str(bench), budget_usd=1.0, max_iterations=1),
+    ctl = Controller(runs / "r1", launcher, RunConfig(benchmark=str(bench), budget_usd=1.0, max_iterations=1, search="mcts"),
                      log=lambda s: None)
     ctl.run()
     return runs, bench

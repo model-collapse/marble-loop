@@ -706,6 +706,16 @@ Reading: at ~20 iterations the exploration machinery (root drafts, early branchi
 iteration, diversity forcing) costs iterations that greedy spends on its best node. Not tested: campaigns,
 much longer runs, problems where greedy gets stuck (exploration found Strassen on the GEMM). Agent cost per
 iteration grows with run length (~$0.25 here vs ~$0.17 in short runs): prompts carry more history/lessons.
+
+**Literature review + ablation-exploit (2026-11-30; 8 runs, $39.08; experiments/ablation-exploit-*,
+docs/literature-search-policy.md).** ~35 papers: no robust policy-only effect at small budgets; greedy /
+hill climbing ties or leads tree search up to ~20-50 evaluations; diversity of ideas, operators and evaluation
+reliability matter more; memory helps mainly on long horizons with reliable feedback. Pre-registered
+confirmation of an `exploit` policy (greedy + plateau drafts with a 3-candidate branch budget) against the
+ablation-long runs: end of run vs greedy -0.05 (se 0.25), vs full +0.19 (se 0.23); after 10 candidates vs
+greedy **-0.45 (se 0.22)** -> the pre-registered regression rule fired. Decision (per rule): **default
+`search: greedy`**, with the min-families anti-give-up rule now applying to every policy; `exploit` and
+`mcts` are opt-in. pagerank 65x found by exploit 3/4, greedy 3/4, full 1/4.
 §5.5.11 (6)(7));
 cross-run memory of families. Tests: tests/test_explore.py.
 

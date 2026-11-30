@@ -97,12 +97,14 @@ def _ctl(tmp_path, launcher, **cfg):
     return Controller(tmp_path / "run", launcher, c, log=lambda s: None)
 
 
-def test_plateau_explores_new_families_before_stopping(tmp_path, launcher, monkeypatch):
+@pytest.mark.parametrize("search_policy", ["greedy", "exploit", "mcts"])
+def test_plateau_explores_new_families_before_stopping(tmp_path, launcher, monkeypatch, search_policy):
     # Every candidate scores the same as the baseline: a plateau. The run must draft 3 different
     # approach families before it stops for stagnation, and say so.
     agent = Agent(values=[1.0] * 20, families=["vectorize", "caching", "algorithmic rewrite", "memory layout"])
     monkeypatch.setattr(search, "run_agent", agent)
-    ctl = _ctl(tmp_path, launcher, max_iterations=20, max_no_improve=2, min_families_before_stop=3)
+    ctl = _ctl(tmp_path, launcher, max_iterations=20, max_no_improve=2, min_families_before_stop=3,
+               search=search_policy)
     ctl.run()
     stop = [e for e in ctl.state.events() if e["type"] == "run_stopped"][-1]["reason"]
     assert stop.startswith("no progress") and "3 approach families" in stop

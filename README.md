@@ -25,8 +25,10 @@ leaderboard numbers until checked with the benchmark's official evaluator.
 - **Benchmark contract** (`benchmark.yaml`): editable files, protected files (SHA-256 checked before and
   after every eval), eval modes (`quick` for the loop, `full` to confirm new bests), score + direction,
   correctness gate, noise. Adapters: toy CPU benchmarks, KernelBench, AlgoTune, karpathy/autoresearch.
-- **Search**: budget-aware MCTS over candidates (draft a new approach / improve a node), reward
-  `G · (t/L)^w` so faster candidates win ties; Thompson sampling over approach families.
+- **Search**: greedy by default (improve the best candidate), and before stopping on a plateau at least 3
+  genuinely different approach families are drafted. Opt-in: `exploit` (greedy + plateau-triggered branches)
+  and budget-aware MCTS (`G · (t/L)^w`, Thompson sampling over families) for long runs. The default is chosen
+  from our ablations (greedy ≥ MCTS at ~20 iterations) and a literature review: docs/literature-search-policy.md.
 - **Roles**: Analyst (measured facts, from profilers like `nsys`/`ncu`), Planner (one targeted change,
   cites lessons), Implementer, Debugger, Reflector — each an isolated headless `claude -p` worker with an
   explicit tool list, a $ cap, a timeout and an edit guard that only allows editable files.
@@ -89,7 +91,7 @@ More: [`docs/quickstart.md`](docs/quickstart.md) · benchmark adapters: [`benchm
 ```
 src/marble/     spec, cleanroom, launcher, evaluate, calibrate        (benchmark SDK)
                 workspace, runstate, agents, hooks, roles, search      (the loop)
-                policy (MCTS), lessons, inspector, supervisor          (search, memory, safety)
+                policy (greedy/exploit/MCTS), lessons, inspector, supervisor         (search, memory, safety)
                 resources (planner), report, mcp_server, replay, cli
 benchmarks/     toy/, kernelbench/, algotune/, autoresearch/          (adapters + generators)
 plugins/marble/ Claude Code plugin

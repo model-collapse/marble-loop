@@ -112,7 +112,9 @@ class RunConfig:
     repeat_failure_limit: int = 2       # same failure signature this many times in a row -> stop debugging
     plan_similarity_max: float = 0.8
     max_smoke_s: float = 120.0
-    search: str = "mcts"                # mcts | greedy
+    search: str = "greedy"              # greedy (default; ablation-exploit, experiments/) | exploit | mcts
+    explore_after: int = 3              # exploit: draft a new approach after this many candidates without progress
+    branch_budget: int = 3              # exploit: candidates a new branch gets before returning to the best
     c_uct: float = 1.0
     max_children: int = 2               # N_i: evaluated improve attempts per valid node
     max_attempts: int = 4               # all attempts per node incl. implementation failures

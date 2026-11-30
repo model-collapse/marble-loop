@@ -24,7 +24,8 @@ def test_recorded_run_replays_exactly(tmp_path, launcher, replay_env):
     meta = json.loads((FIXTURE / "meta.json").read_text())
     bench = tmp_path / "fit"
     shutil.copytree(ROOT / "benchmarks/toy/fit", bench)
-    cfg = RunConfig(benchmark=str(bench), budget_usd=2.0, max_iterations=meta["nodes"] - 1, max_no_improve=99)
+    cfg = RunConfig(benchmark=str(bench), budget_usd=2.0, max_iterations=meta["nodes"] - 1, max_no_improve=99,
+                    search="mcts", lesson_test_every=5)   # the settings the fixture was recorded with
     ctl = Controller(tmp_path / "run", launcher, cfg, log=lambda s: None)
     best = ctl.run()
     assert [n.kind for n in ctl.state.nodes()] == meta["kinds"]

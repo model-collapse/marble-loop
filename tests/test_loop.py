@@ -107,6 +107,7 @@ def toy_fit_copy(tmp_path):
 
 
 def _controller(tmp_path, bench, launcher, **cfg):
+    cfg.setdefault("search", "mcts")   # these loop tests were written against the MCTS action sequence
     c = RunConfig(benchmark=str(bench), budget_usd=1.0, max_iterations=cfg.pop("max_iterations", 1), **cfg)
     return Controller(tmp_path / "run", launcher, c, log=lambda s: None)
 

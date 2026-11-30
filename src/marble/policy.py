@@ -202,3 +202,69 @@ def canonical_family(label: str | None, existing: list[str], threshold: float = 
     if best is not None and best_j >= threshold:
         return best
     return " ".join(norm.split()[:6])
+
+
+# --------------------------------------------------------------------------- exploit-first policy (opt-in)
+
+
+def _subtree_ids(root_id: int, ch: dict[int, list[Node]]) -> set[int]:
+    out, stack = set(), [root_id]
+    while stack:
+        x = stack.pop()
+        out.add(x)
+        stack.extend(c.id for c in ch.get(x, []))
+    return out
+
+
+def exploit_select(nodes: list[Node], *, direction: str, new_best_ids: set[int], explore_after: int = 3,
+                   branch_budget: int = 3) -> tuple[int, str]:
+    """Exploit first, explore on a plateau (opt-in; ablation-exploit: ties greedy at the end, slower early).
+
+    - Normally improve the global best node (like greedy).
+    - After `explore_after` main-line candidates without progress (new best, or beat its parent), draft a new
+      approach from the baseline.
+    - A fresh draft rarely beats the best immediately, so the branch gets up to `branch_budget` candidates of its
+      own (improving the branch's best valid node). If the branch takes over the global best it becomes the main
+      line; otherwise the search returns to the best.
+    """
+    root = next(n for n in nodes if n.kind == "root")
+    finished = [n for n in nodes if n.kind != "root" and n.finished]
+    if not finished:
+        return root.id, "draft"
+    ch = children_map(nodes)
+    best = next((n for n in nodes if n.is_best), root)
+    drafts = [n for n in nodes if n.kind == "draft"]
+    better = (lambda a, b: a > b) if direction == "maximize" else (lambda a, b: a < b)
+
+    # 1. an exploration branch still has budget
+    if drafts:
+        d = drafts[-1]
+        sub = _subtree_ids(d.id, ch)
+        if best.id not in sub:
+            branch = [n for n in nodes if n.id in sub]
+            valid_nodes = [n for n in branch if valid(n)]
+            if len(branch) < branch_budget and valid_nodes:
+                top = valid_nodes[0]
+                for n in valid_nodes[1:]:
+                    if better(n.score, top.score):
+                        top = n
+                return top.id, "improve"
+
+    # 2. main line: count trailing candidates without progress since the last exploration branch
+    dead = set()
+    for d in drafts:
+        sub = _subtree_ids(d.id, ch)
+        if best.id not in sub:
+            dead |= sub
+    main = [n for n in finished if n.id not in dead]
+    last_draft_id = drafts[-1].id if drafts else 0
+    trail = 0
+    for n in reversed(main):
+        if n.id < last_draft_id:
+            break
+        if n.id in new_best_ids or n.improved:
+            break
+        trail += 1
+    if trail >= explore_after:
+        return root.id, "draft"
+    return best.id, "improve"

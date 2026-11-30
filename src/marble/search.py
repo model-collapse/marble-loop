@@ -218,8 +218,15 @@ class Controller:
         return summary
 
     def history(self, limit: int = 25) -> str:
+        """Best path + the `limit` most recent attempts (bounded prompt growth on long runs)."""
         rows = []
-        for n in self.state.nodes()[-limit:]:
+        nodes = self.state.nodes()
+        best = self.state.best()
+        keep = {n.id for n in nodes[-limit:]} | (self._lineage(best) if best else set())
+        omitted = sum(1 for n in nodes if n.id not in keep)
+        if omitted:
+            rows.append(f"({omitted} older attempts not shown; their lessons are in the lesson list)")
+        for n in (x for x in nodes if x.id in keep):
             idea = ""
             if n.plan:
                 try:
@@ -358,7 +365,7 @@ class Controller:
                 stop = f"wall clock limit ({self.cfg.wall_hours} h)"
             elif no_improve >= self.cfg.max_no_improve:
                 drafted = self._drafted_families()
-                if self.cfg.search == "mcts" and len(drafted) < self.cfg.min_families_before_stop:
+                if len(drafted) < self.cfg.min_families_before_stop:
                     # Do not give up on a plateau before trying enough genuinely different approaches.
                     self._force_draft = True
                     no_improve = self.cfg.max_no_improve - 1
@@ -454,6 +461,11 @@ class Controller:
                 return best, "lesson_test"
         if self.cfg.search == "greedy":
             return self.state.best(), "improve"
+        if self.cfg.search == "exploit":
+            nid, action = policy.exploit_select(self.state.nodes(), direction=self.spec.score.direction,
+                                                new_best_ids=self._new_best_ids(), explore_after=self.cfg.explore_after,
+                                                branch_budget=self.cfg.branch_budget)
+            return self.state.get(nid), action
         pc = policy.PolicyConfig(c_uct=self.cfg.c_uct, max_children=self.cfg.max_children, max_attempts=self.cfg.max_attempts,
                                  stagnation_n=self.cfg.stagnation_n, time_penalty_w=self.cfg.time_penalty_w)
         nid, action = policy.select(self.state.nodes(), direction=self.spec.score.direction, durations=self._durations(),
