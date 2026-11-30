@@ -250,6 +250,13 @@ class Director:
         n_runs = len(p.get("benchmarks", [])) * len(p.get("variants") or {}) * int(p.get("seeds", 0))
         per = float((p.get("per_run") or {}).get("budget_usd", RunConfig(benchmark="").budget_usd))
         num["runs"], num["cost_usd"] = n_runs, n_runs * per
+        from . import prices as P
+        est = P.experiment_estimate({"benchmarks": [str(self.r._resolve(b)) for b in p.get("benchmarks", [])],
+                                     "per_run": p.get("per_run") or {}, "variants": p.get("variants") or {},
+                                     "seeds": list(range(int(p.get("seeds", 1)))), "slots": self._slots() or []})
+        num["compute_usd"], num["total_usd"], num["cost_text"] = est["compute_usd"], est["total_usd"], P.estimate_text(est)
+        if est["compute_usd"] is None:
+            warns.append("compute cost unknown: run `marble prices discover` and answer its questions")
         rem = self.remaining()
         if rem is not None and num["cost_usd"] > rem + 1e-9:
             errs.append(f"cost ${num['cost_usd']:.0f} exceeds the remaining budget ${rem:.0f}")
@@ -455,7 +462,8 @@ def proposal_md(rec: dict) -> str:
          f"{p.get('seeds')} seed(s) = {num.get('runs')} runs; per run {p.get('per_run')}",
          f"- variants: {p.get('variants')}",
          f"- controls: {[c['experiment'] for c in p.get('controls', []) or []] or '-'}",
-         f"- **cost: up to ${num.get('cost_usd', 0):.0f}**",
+         f"- **cost: up to ${num.get('cost_usd', 0):.0f}** Claude spend (the research budget counts this)"
+         + (f"; {num['cost_text']}" if num.get("cost_text") else ""),
          f"- smallest effect of interest: {p.get('smallest_effect_of_interest')} log; "
          + (f"MDE (80% power) {num['mde']:.2f} log" if "mde" in num else "MDE unknown"), "", "## Claims", ""]
     for c in p.get("claims", []):

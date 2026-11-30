@@ -29,6 +29,10 @@ leaderboard numbers until checked with the benchmark's official evaluator.
   genuinely different approach families are drafted. Opt-in: `exploit` (greedy + plateau-triggered branches)
   and budget-aware MCTS (`G · (t/L)^w`, Thompson sampling over families) for long runs. The default is chosen
   from our ablations (greedy ≥ MCTS at ~20 iterations) and a literature review: docs/literature-search-policy.md.
+- **Unit prices** (`marble prices discover`, `/marble init`): token prices per model fitted from Claude Code's
+  own per-call accounting, the cloud instance and its list price, and measured $/iteration per benchmark;
+  discounts and whether machine time counts are asked, never guessed. Plans, experiment dry runs and research
+  proposals then quote Claude spend + machine time.
 - **Paradigm switching**: one failed attempt is recorded as a note about that implementation, not a verdict; a
   per-family ledger (promising / retry / open / saturated / closed) is shown to the planner; on a plateau the
   analyst re-measures the remaining floor and the planner must change the mechanism (DESIGN.md §5.6).

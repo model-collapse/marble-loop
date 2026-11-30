@@ -243,6 +243,16 @@ def cmd_run_plan(args) -> int:
     plan = R.make_plan(spec, hw=hw, calibration=cal, hours=args.hours, budget_usd=args.budget_usd, gpus=gpus,
                        past_costs=[c for c, _ in past], past_seconds=[t for _, t in past], analyze_s=analyze_s,
                        goal=args.goal or "", constraints=list(args.constraint or []), target=args.target)
+    from . import prices
+    pdata = prices.load()
+    slot = plan["resources"]["slots"][0]
+    e = prices.estimate_runs(pdata, runs=1, llm_usd_per_run=args.budget_usd, hours_per_run=args.hours,
+                             slot_share=prices.slot_share(slot, pdata))
+    plan["markdown"] += ("\n## Cost\n" + (
+        f"- Claude: up to ${e['llm_usd']:.2f}; machine: ≈ ${e['compute_usd']:.2f} at most "
+        f"(${e['compute_rate_usd_h']:.2f}/h × {e['slot_share']:.0%} of the machine × {args.hours:g} h)\n"
+        if e["compute_usd"] is not None else
+        "- machine cost unknown: run `marble prices discover` and answer its questions\n"))
     (out / "resources.yaml").write_text(yaml.safe_dump(plan["resources"], sort_keys=False))
     (out / "resource_plan.md").write_text(plan["markdown"])
     (out / "hardware.json").write_text(json.dumps(hw, indent=2))
@@ -379,6 +389,8 @@ def cmd_experiment_run(args) -> int:
     p = experiment.plan(Path(args.experiment))
     print(f"{p['runs']} runs (benchmark x variant x seed), at most ${p['max_cost_usd']} "
           f"(${p['per_run_budget_usd']} and {p['per_run_hours']} h per run)")
+    from . import prices
+    print("  cost: " + prices.estimate_text(prices.experiment_estimate(experiment.load(Path(args.experiment)))))
     if args.dry_run:
         for c in p["cells"]:
             print("  ", c["id"])
@@ -514,6 +526,38 @@ def cmd_research_interpret(args) -> int:
     print(out["interpretation"])
     if out["unverified_numbers"]:
         print(f"⚠ numbers not found in the findings: {', '.join(out['unverified_numbers'])}")
+    return 0
+
+
+def cmd_prices_discover(args) -> int:
+    from . import prices
+    data = prices.merge_discovered(prices.load(), prices.discover(Path(args.runs_root), use_aws=not args.no_aws))
+    p = prices.save(data)
+    qs = prices.questions(data)
+    if args.json:
+        print(json.dumps({"file": str(p), "items": data["items"], "measured": data.get("measured"), "questions": qs},
+                         indent=2, default=str))
+        return 0
+    print(prices.table(data))
+    print(f"\nwrote {p}")
+    for q in qs:
+        print(f"? {q['key']}: {q['question']}\n    answer with: marble prices set {q['key']} <value>")
+    return 0
+
+
+def cmd_prices_show(args) -> int:
+    from . import prices
+    data = prices.load()
+    print(prices.table(data))
+    for q in prices.questions(data):
+        print(f"? {q['key']}: {q['question']}")
+    return 0
+
+
+def cmd_prices_set(args) -> int:
+    from . import prices
+    p = prices.save(prices.set_value(prices.load(), args.key, args.value, args.note or ""))
+    print(f"{args.key} = {args.value} (source: user) -> {p}")
     return 0
 
 
@@ -654,6 +698,20 @@ def build_parser() -> argparse.ArgumentParser:
     erp = ex.add_parser("report", help="aggregate results of an experiment directory")
     erp.add_argument("out")
     erp.set_defaults(func=cmd_experiment_report)
+
+    pr = sub.add_parser("prices", help="unit prices (tokens, machine hours) for cost estimates").add_subparsers(
+        dest="prices_cmd", required=True)
+    pd_ = pr.add_parser("discover", help="find unit prices automatically; list what must be asked")
+    pd_.add_argument("--runs-root", default="runs")
+    pd_.add_argument("--no-aws", action="store_true", help="do not query the AWS Pricing API")
+    pd_.add_argument("--json", action="store_true")
+    pd_.set_defaults(func=cmd_prices_discover)
+    pr.add_parser("show").set_defaults(func=cmd_prices_show)
+    ps = pr.add_parser("set", help="set a unit price / answer a question (source: user)")
+    ps.add_argument("key")
+    ps.add_argument("value")
+    ps.add_argument("--note")
+    ps.set_defaults(func=cmd_prices_set)
 
     rsh = sub.add_parser("research", help="research layer: analyse what runs found").add_subparsers(
         dest="research_cmd", required=True)

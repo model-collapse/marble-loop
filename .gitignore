@@ -6,3 +6,4 @@ runs/
 benchmarks/*/problems/
 benchmarks/*/tasks/
 benchmarks/*/generated/
+.marble/
