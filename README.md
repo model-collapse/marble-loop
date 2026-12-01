@@ -33,6 +33,10 @@ leaderboard numbers until checked with the benchmark's official evaluator.
   kills stalled controllers, restarts orphaned runs and dead drivers, and exits (waking the Claude Code session)
   when everything is finished or a human is needed. Worker agents may not start detached processes, and
   whatever they leave running is killed (lessons from stall-incident-report.md).
+- **Faithful workspaces and loud setup failures**: the run repo is a byte-exact copy of the benchmark snapshot
+  (ignore rules and `.gitattributes` cannot drop or rewrite files; `bench init/validate` check the round trip);
+  repeated integrity failures on files no agent touched stop the run as a configuration error, reports say
+  "not a search result", and the launching Claude Code session is woken when a task ends or needs a human.
 - **Unit prices** (`marble prices discover`, `/marble init`): token prices per model fitted from Claude Code's
   own per-call accounting, the cloud instance and its list price, and measured $/iteration per benchmark;
   discounts and whether machine time counts are asked, never guessed. Plans, experiment dry runs and research

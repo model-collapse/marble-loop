@@ -218,9 +218,44 @@ def guard_runs() -> int:
     return 0
 
 
+def stop_check() -> int:
+    """Stop hook (interactive): do not let the session end its turn while MARBLE tasks it can see are running
+    and nothing watches them (cases/2026-12-01-gitignored-protected-files: a campaign ended unnoticed for 5.75 h).
+    Blocks once (Claude Code sets stop_hook_active on the retry), with instructions to start the watcher."""
+    try:
+        payload = json.load(sys.stdin)
+    except json.JSONDecodeError:
+        payload = {}
+    if payload.get("stop_hook_active"):
+        print("{}")
+        return 0
+    base = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    root = Path(os.environ.get("MARBLE_RUNS_ROOT") or Path(base) / "runs").resolve()
+    try:
+        from .patrol import marble_processes
+        procs = marble_processes()
+    except Exception:
+        print("{}")
+        return 0
+    live = [p for p in procs if p["role"] in ("controller", "supervisor", "driver") and p["target"]
+            and (p["target"] + os.sep).startswith(str(root) + os.sep)]
+    watching = [p for p in procs if p["role"] == "patrol" and "--watch" in p["cmdline"]]
+    if not live or watching:
+        print("{}")
+        return 0
+    names = sorted({Path(p["target"]).name for p in live})
+    print(json.dumps({"decision": "block", "reason": (
+        f"MARBLE tasks are running under {root} ({', '.join(names[:6])}) but nothing will wake you when they "
+        "finish, stall or need a human. Before ending the turn, start the watcher as a tracked background task "
+        "of this session (Bash with run_in_background; never nohup/&/setsid): "
+        f"`marble patrol --root {root} --watch --fix --interval 300`. When it exits (0 = all finished, "
+        "3 = a human is needed), inspect the tasks and report to the user.")}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    cmds = {"guard": guard, "session-start": session_start, "guard-runs": guard_runs}
+    cmds = {"guard": guard, "session-start": session_start, "guard-runs": guard_runs, "stop-check": stop_check}
     if argv[:1] and argv[0] in cmds:
         return cmds[argv[0]]()
     print(f"usage: python -m marble.hooks {{{'|'.join(cmds)}}}", file=sys.stderr)

@@ -128,6 +128,8 @@ class RunConfig:
                                         # picks a saturated/closed family (marble.ledger)
     escalate_on_plateau: bool = True    # on a plateau, re-run the analyst for the remaining floor and ask the
                                         # planner to change the mechanism, not the variant
+    config_error_after: int = 2         # stop as "config error" after this many candidates in a row fail integrity
+                                        # on the same files that no agent changed (0 = never)
     scoped_lessons: bool = True         # one failed attempt yields a note about that implementation, not a verdict
     tree_id: str = "t0"                 # this run's tree id (campaigns run several trees)
     lesson_db: str | None = None        # shared lesson pool (campaigns); None = this run's tree.sqlite

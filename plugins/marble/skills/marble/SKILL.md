@@ -134,8 +134,15 @@ restarts it, restart an orphaned run under a supervisor (at most twice), restart
 processes left in finished runs. It never raises a budget. It **exits 0** when nothing is active any more and
 **exits 3** when a human is needed; that exit is what wakes you. Then:
 - exit 0: `marble patrol --all`, report each task's outcome (`/marble report`), and say what finished.
-- exit 3: show each *needs human* item with its detail and ask the user what to do; do not guess.
-Do not end a turn with "I'll wait for it" unless this watcher is running. One watcher per session is enough;
+- exit 3: show each *needs human* item with its detail and ask the user what to do; do not guess. A finished
+  run marked `failed_setup` (configuration error, or most candidates failed before being measured) is **not a
+  search result**: never report it as "the idea did not help". After the user has seen an item, acknowledge it
+  with `marble patrol --ack <dir> --note "<what was decided>"` so the watcher stops exiting on it.
+Do not end a turn with "I'll wait for it" unless this watcher is running (the plugin's Stop hook blocks the turn
+end once and tells you to start it). As a second line of defence MARBLE itself wakes the session that launched a
+run, campaign or experiment when it ends or needs a human (`claude --bg --resume <session>`, once per event;
+`MARBLE_WAKE=fresh|off` before launching changes that). When you are woken that way, inspect and report; do not
+start or approve anything that spends money without the user. One watcher per session is enough;
 `marble patrol` (no `--watch`) is a one-off read-only check. On unattended machines suggest cron as the outside
 watcher: `*/10 * * * * cd <project> && marble patrol --fix >> runs/patrol.log 2>&1`.
 

@@ -427,6 +427,13 @@ class Controller:
                 stop = str(e)
                 break
             last = self.state.nodes()[-1]
+            cfg_err = self._config_error(last)
+            if cfg_err:
+                self.incidents.add(insp.Incident("config_error", last.id, cfg_err, action="stop run"))
+                stop = cfg_err
+                break
+            if last.eval_status == "integrity_error":
+                continue        # says nothing about the search; must not count as stagnation either
             # progress = a new best, or a branch that is still climbing (beat its parent): a new direction that
             # starts below the best must not count as stagnation while it improves
             no_improve = 0 if (improved or last.improved) else no_improve + 1
@@ -435,6 +442,38 @@ class Controller:
         best = self.state.best()
         self.write_report(stop)
         return best
+
+    def _config_error(self, node: Node) -> str | None:
+        """Repeated integrity failures on files that no agent changed are a configuration error (e.g. the
+        workspace drops protected files), not a search outcome: stop instead of counting them as no progress
+        (cases/2026-12-01-gitignored-protected-files)."""
+        streak = self.__dict__.setdefault("_integrity_streak", [])
+        if node.eval_status != "integrity_error" or not self.cfg.config_error_after:
+            streak.clear()
+            return None
+        import ast
+        import re as _re
+        m = _re.search(r"\[(.*?)\]", node.error or "")
+        try:
+            files = set(ast.literal_eval(f"[{m.group(1)}]")) if m else set()
+        except (ValueError, SyntaxError):
+            files = set()
+        parent = self.state.get(node.parent) if node.parent is not None else None
+        touched = set()
+        if parent and parent.sha and node.sha and parent.sha != node.sha:
+            touched = set(self.ws.git("diff", "--name-only", parent.sha, node.sha).split())
+        unexplained = files - touched
+        if not unexplained:
+            streak.clear()
+            return None
+        streak.append(unexplained)
+        k = self.cfg.config_error_after
+        common = set.intersection(*streak[-k:]) if len(streak) >= k else set()
+        if len(streak) >= k and common:
+            return (f"config error: {k} candidates in a row failed the integrity check on files no agent changed "
+                    f"({sorted(common)[:5]}): {(node.error or '')[:300]} — fix the benchmark/workspace "
+                    "(`marble bench validate`), not the search")
+        return None
 
     # ------------------------------------------------------------------ goal / target
     def _best_value(self, n: Node) -> float:

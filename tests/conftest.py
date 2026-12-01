@@ -48,3 +48,11 @@ def make_bench(tmp_path: Path, eval_body: str, *, solution: str = "VALUE = 1.0\n
     lines.append("noise: {repeats: 2, min_rel_improvement: 0.01}")
     (bench / "benchmark.yaml").write_text("\n".join(lines) + "\n" + extra_yaml)
     return bench
+
+
+
+@pytest.fixture(autouse=True)
+def _no_session_wakeups(monkeypatch):
+    """Tests run inside Claude Code sessions: never wake a real session from a test."""
+    monkeypatch.setenv("MARBLE_WAKE", "off")
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)

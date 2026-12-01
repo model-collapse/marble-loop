@@ -129,6 +129,30 @@ def score_key_of(benchmark: str) -> str:
         return "score"
 
 
+FAILURE_STATUSES = {"integrity_error", "failed", "timeout", "invalid_output", "cancelled"}
+
+
+def failure_share(nodes) -> tuple[int, int, dict[str, int]]:
+    """(failed, attempted, counts by status) over non-root candidates; integrity/eval failures and bugs."""
+    att = [n for n in nodes if n.kind != "root" and n.finished]
+    counts: dict[str, int] = defaultdict(int)
+    for n in att:
+        k = n.eval_status if n.eval_status in FAILURE_STATUSES else (n.status if n.status in ("buggy", "aborted") else None)
+        if k:
+            counts[k] += 1
+    return sum(counts.values()), len(att), dict(counts)
+
+
+def not_a_result(stop: str | None, nodes) -> str | None:
+    """Why a finished run's outcome must not be read as a search result (None if it may)."""
+    failed, att, counts = failure_share(nodes)
+    if stop and stop.startswith("config error"):
+        return f"the run stopped on a configuration error; {failed}/{att} candidates failed ({counts})"
+    if att >= 3 and failed / att >= 0.6:
+        return f"{failed}/{att} candidates failed before being measured ({counts}); check the benchmark setup"
+    return None
+
+
 def build_report(run_dir: Path, score_key: str | None = None, stop: str | None = None) -> str:
     run_dir = Path(run_dir).resolve()
     st = RunState(run_dir)
@@ -152,6 +176,8 @@ def build_report(run_dir: Path, score_key: str | None = None, stop: str | None =
          f"- wall time: {(t1 - t0) / 60:.0f} min; cost: ${st.total_cost():.2f} of ${cfg.budget_usd:.2f} "
          f"({', '.join(f'{k} ${v:.2f}' for k, v in sorted(by_role.items(), key=lambda kv: -kv[1]))})",
          f"- nodes: {len(nodes)}; new bests: {sum(1 for e in ev if e['type'] == 'new_best') - 1}",
+         *([f"- ⚠ **NOT A SEARCH RESULT: {why}.** 'best = baseline' here does not mean the ideas failed."]
+           if (why := not_a_result(stop, nodes)) else []),
          f"- baseline: {score_key} = {_fmt(root.score)}",
          f"- **best: node #{best.id}, {score_key} = {_fmt(best.score)}**"
          + (f" (confirmation eval: {_fmt(best.full_score)})" if best.full_score is not None else ""), ""]

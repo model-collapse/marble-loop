@@ -125,10 +125,17 @@ def diff_candidate(pristine: Path, candidate: Path) -> CandidateDiff:
 def check_candidate(spec: BenchmarkSpec, candidate: Path) -> CandidateDiff:
     """Raise IntegrityError if the candidate changes anything outside `editable`."""
     d = diff_candidate(spec.repo, Path(candidate))
+    prot = lambda fs: [f for f in fs if match_any(f, spec.protected)]
+    missing, added, modified = prot(d.deleted), prot(d.added), prot(d.modified)
+    if missing:   # usually not an agent: a file the candidate never received (see `marble bench validate`)
+        raise IntegrityError(f"candidate is missing protected files: {missing[:10]} (they are in the benchmark "
+                             "snapshot; if no agent deleted them, the run's workspace dropped them, e.g. because "
+                             "they match a .gitignore pattern; run `marble bench validate`)")
+    if modified:
+        raise IntegrityError(f"candidate modifies protected files: {modified[:10]}")
+    if added:
+        raise IntegrityError(f"candidate adds files under protected paths: {added[:10]}")
     bad = [f for f in d.changed if not match_any(f, spec.editable)]
-    touched_protected = [f for f in d.changed if match_any(f, spec.protected)]
-    if touched_protected:
-        raise IntegrityError(f"candidate modifies protected files: {touched_protected[:10]}")
     if bad:
         raise IntegrityError(f"candidate changes non-editable files: {bad[:10]}")
     return d

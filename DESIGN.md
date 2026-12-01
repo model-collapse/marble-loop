@@ -769,6 +769,27 @@ timeouts), commits every candidate before evaluating it, and has a supervisor; t
 4. **Wake the session**: the skill runs `marble patrol --watch --fix` as a tracked background task; it exits 0
    when nothing is active and 3 when a human is needed, which wakes the session. Cron for unattended machines.
 
+### 12.10 Silent setup failures (2026-12-01, cases/2026-12-01-gitignored-protected-files)
+
+A tracked protected package matched an unanchored `data/` ignore line; the per-run repo was rebuilt with
+`git add -A`, so it vanished from every candidate; 38/39 candidates failed integrity as "modifies protected
+files"; trees stopped on "no progress" reporting best = baseline; nobody was woken for 5.75 h. Fixes:
+1. Run repo = byte-faithful copy: explicit file list added with `git add -f`; `.git/info/attributes`
+   neutralises eol/filter/ident/export-ignore/export-subst; init fails if any snapshot file is untracked;
+   agent-created editable files under ignored paths are committed (`ignored_new_files`).
+2. `workspace.roundtrip_check` in `bench init` (error) and `bench validate` (exit 2): build, export, compare
+   byte for byte; warns about snapshot files matching ignore rules (with the pattern and its source line).
+3. Integrity errors say missing / modifies / adds; "missing" points at the workspace, not the agent.
+4. `config_error_after` (2): repeated integrity failures on files no candidate changed stop the run as
+   `config error: …`; integrity failures do not count toward max_no_improve.
+5. Reports: "NOT A SEARCH RESULT" banner (`report.not_a_result`: config error, or >= 60% of >= 3 candidates
+   failed before measurement); patrol state `failed_setup` -> needs human; `marble patrol --ack`.
+6. `marble/wake.py`: session recorded at launch (supervisor, campaign start, experiment run); on run /
+   campaign (last tree) / experiment end and on patrol needs-human: `claude --bg --resume <id> "<msg>"` once
+   per event (default; `MARBLE_WAKE=fresh|off`; off under scripted agents and in tests).
+7. Plugin Stop hook (`marble hook stop-check`): blocks the turn end once while live runs under the project
+   have no `marble patrol --watch`.
+
 ### 12.8 Backlog (deferred, in priority order)
 
 1. **Held-out confirmation of new bests** (found 2026-11-30, ablation-paradigm integrity check): new bests

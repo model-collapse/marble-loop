@@ -68,6 +68,8 @@ def start(campaign_dir: Path, env: dict[str, str] | None = None, max_restarts: i
     """Launch one detached supervisor per tree."""
     campaign_dir = Path(campaign_dir).resolve()
     meta = json.loads((campaign_dir / "campaign.json").read_text())
+    from . import wake
+    wake.record(campaign_dir)          # the session to wake when the last tree ends (also via the Python API)
     child_env = dict(os.environ)
     child_env.update(env or {})
     for d in tree_dirs(campaign_dir):

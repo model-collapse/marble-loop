@@ -105,6 +105,8 @@ def run(exp_path: Path, out: Path, env: dict | None = None, poll_s: float = 5.0)
     (out / "runs").mkdir(parents=True, exist_ok=True)
     (out / "experiment.yaml").write_text(yaml.safe_dump(exp, sort_keys=False))
     (out / "code_version.json").write_text(json.dumps(code_version(), indent=2))   # comparability of controls
+    from . import wake
+    wake.record(out)
     (out / "driver.json").write_text(json.dumps({"pid": os.getpid(), "spec": str(Path(exp_path).resolve()),
                                                  "started": time.time()}))           # lets `marble patrol` resume it
     queue = list(cells)
@@ -143,7 +145,18 @@ def run(exp_path: Path, out: Path, env: dict | None = None, poll_s: float = 5.0)
             queue.remove(cell)
         if queue or running:
             time.sleep(poll_s)
-    return results(out)
+    res = results(out)
+    try:
+        from . import wake
+        from .report import not_a_result
+        bad = [d.name for d in sorted((out / "runs").iterdir()) if (d / "tree.sqlite").exists()
+               and not_a_result(next((e.get("reason") for e in reversed(RunState(d).events())
+                                      if e["type"] == "run_stopped"), None), RunState(d).nodes())]
+        wake.notify(out, "experiment finished", f"{len(res['rows'])} runs" + (
+            f"; {len(bad)} are NOT search results (setup/integrity failures): {bad[:8]}" if bad else ""))
+    except Exception as e:      # waking is best effort
+        print(f"experiment: wake failed: {e}")
+    return res
 
 
 def _improvement(direction: str, base: float | None, best: float | None) -> float | None:

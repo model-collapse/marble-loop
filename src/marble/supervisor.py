@@ -43,6 +43,39 @@ def _kill(p: subprocess.Popen) -> None:
             continue
 
 
+def _campaign(run_dir: Path) -> Path | None:
+    try:
+        c = json.loads((Path(run_dir) / "config.json").read_text()).get("campaign_dir")
+        return Path(c) if c else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _wake_on_end(run_dir: Path, gave_up: bool, why: str = "") -> None:
+    """Wake the launching session: for a campaign only when its last tree has ended."""
+    from . import wake
+    from .report import not_a_result
+    st = RunState(run_dir)
+    stop = next((e.get("reason") for e in reversed(st.events()) if e["type"] == "run_stopped"), None)
+    bad = not_a_result(stop, st.nodes())
+    camp = _campaign(run_dir)
+    try:
+        if camp:
+            from .campaign import tree_dirs
+            from .patrol import marble_processes, run_state
+            procs = [p for p in marble_processes() if p["pid"] != os.getpid()]
+            states = {d.name: run_state(d.resolve(), procs)["state"] for d in tree_dirs(camp)}
+            if any(s in ("progressing", "restarting", "stalled", "paused") for s in states.values()):
+                return
+            wake.notify(camp, "campaign finished", f"tree states: {states}" + (f"; tree {run_dir.name}: {bad}" if bad else ""))
+        elif gave_up:
+            wake.notify(run_dir, "run needs attention", f"the supervisor gave up: {why}")
+        else:
+            wake.notify(run_dir, "run finished", f"stop reason: {stop}" + (f"; NOT A SEARCH RESULT: {bad}" if bad else ""))
+    except Exception as e:   # waking is best effort; never break the supervisor's exit
+        print(f"supervisor: wake failed: {e}")
+
+
 def supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restarts: int = 3,
               heartbeat_stale_s: float = 120.0, progress_stale_s: float = 3 * 3600.0, poll_s: float = 5.0,
               env: dict[str, str] | None = None, log: Callable[[str], None] = print) -> int:
@@ -50,6 +83,8 @@ def supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restart
     state = RunState(run_dir)
     incidents = IncidentLog(run_dir, state.event)
     hb, events = run_dir / "heartbeat", run_dir / "events.jsonl"
+    from . import wake
+    wake.record(run_dir if not _campaign(run_dir) else _campaign(run_dir))
     restarts = 0
     while True:
         cmd = [sys.executable, "-m", "marble.cli", "run", "resume", str(run_dir), *(child_args or [])]
@@ -79,6 +114,7 @@ def supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restart
         if why is None:
             state.event("supervisor_done", restarts=restarts)
             log("supervisor: run finished")
+            _wake_on_end(run_dir, gave_up=False)
             return 0
         restarts += 1
         incidents.add(Incident("controller_restart", None, why,
@@ -87,5 +123,6 @@ def supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restart
         if restarts > max_restarts:
             state.event("supervisor_gave_up", restarts=restarts - 1, reason=why)
             log("supervisor: too many restarts; giving up")
+            _wake_on_end(run_dir, gave_up=True, why=why)
             return 1
         time.sleep(min(30.0, 2.0 * restarts))

@@ -169,6 +169,15 @@ def run_state(run_dir: Path, procs: list[dict]) -> dict:
     info = {"controller": ctrl, "supervisor": sup, "events_age_s": ev_age, "stall_threshold_s": thr,
             "stop_reason": ev[last_stop].get("reason") if last_stop >= 0 else None}
     if last_stop >= 0 and not later and not ctrl:
+        if ev_age is not None and ev_age < RECENT_S:
+            try:
+                from .report import not_a_result
+                from .runstate import RunState
+                why = not_a_result(info["stop_reason"], RunState(run_dir).nodes())
+            except Exception:
+                why = None
+            if why:
+                return {**info, "state": "failed_setup", "why": why}
         return {**info, "state": "done"}
     if ctrl:
         if pause and pause[-1] == "paused":
@@ -265,6 +274,8 @@ def patrol(root: Path = Path("runs"), *, fix: bool = False, log: Callable[[str],
                 live_runs.add(str(d))
         elif s["state"] == "gave_up":
             t.needs_human, t.detail = True, "the supervisor gave up after repeated controller failures"
+        elif s["state"] == "failed_setup":
+            t.needs_human, t.detail = True, f"finished, but not a search result: {s['why']}"
         elif s["state"] == "done":
             t.detail = s["stop_reason"] or ""
         if t.action:
@@ -276,6 +287,15 @@ def patrol(root: Path = Path("runs"), *, fix: bool = False, log: Callable[[str],
         tasks.append(_experiment(x, procs, fix, log))
 
     tasks += _leftovers(root, live_runs, fix, log)
+    for t in tasks:                       # acknowledged by a human and nothing happened since: stop asking
+        if t.needs_human and acked(Path(t.path)):
+            t.needs_human, t.detail = False, t.detail + " (acknowledged)"
+        elif t.needs_human and fix:      # unattended patrol (watch / cron): wake the session that launched it
+            try:
+                from . import wake
+                wake.notify(Path(t.path), "needs human", f"{t.kind} {Path(t.path).name} is {t.state}: {t.detail}")
+            except Exception as e:
+                log(f"patrol: wake failed: {e}")
     active = [t for t in tasks if t.state in ("progressing", "restarting", "stalled", "orphaned", "running", "paused")
               or (t.action and t.kind != "leftover")]
     return {"root": str(root), "time": time.time(), "tasks": [asdict(t) for t in tasks],
@@ -329,6 +349,23 @@ def _experiment(x: Path, procs: list[dict], fix: bool, log) -> Task:
         t.action = "restart driver"
         log(f"patrol: {x.name}: driver restarted")
     return t
+
+
+def ack(path: Path, note: str = "") -> Path:
+    """A human has seen this task's needs_human state; the patrol stops reporting it until new activity."""
+    p = Path(path).resolve() / "patrol_ack.json"
+    p.write_text(json.dumps({"t": time.time(), "note": note}))
+    return p
+
+
+def acked(path: Path) -> bool:
+    p = Path(path) / "patrol_ack.json"
+    if not p.exists():
+        return False
+    t = json.loads(p.read_text()).get("t", 0)
+    ev = Path(path) / "events.jsonl"
+    last = ev.stat().st_mtime if ev.exists() else 0
+    return t >= last - 1
 
 
 def _patrol_count_exp(x: Path) -> int:

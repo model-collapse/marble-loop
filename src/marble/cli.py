@@ -74,6 +74,18 @@ def cmd_validate(args) -> int:
         "default_mode": spec.default_mode, "score": f"{spec.score.key} ({spec.score.direction})",
         "warnings": warnings,
     }
+    from .workspace import roundtrip_check
+    rt_err, rt_warn = roundtrip_check(spec)
+    info["warnings"] = warnings = warnings + rt_warn
+    if rt_err:
+        info["errors"] = rt_err
+        if args.json:
+            _print(info, True)
+        else:
+            print(f"✗ {spec.name}: candidates would not receive the snapshot faithfully:", file=sys.stderr)
+            for e in rt_err:
+                print(f"  - {e}", file=sys.stderr)
+        return 2
     if args.candidate:
         try:
             d = check_candidate(spec, Path(args.candidate))
@@ -564,6 +576,10 @@ def cmd_prices_set(args) -> int:
 def cmd_patrol(args) -> int:
     from . import patrol as P
     P.RECENT_S = args.recent_hours * 3600
+    if args.ack:
+        for d in args.ack:
+            print(f"acknowledged {P.ack(Path(d), args.note or '')}")
+        return 0
     if args.watch:
         return P.watch(Path(args.root), interval_s=args.interval, fix=args.fix, max_hours=args.max_hours,
                        out=lambda s: print(s, flush=True))
@@ -671,7 +687,7 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.set_defaults(func=lambda a: __import__("marble.mcp_server", fromlist=["serve"]).serve(Path(a.runs_root)))
 
     hk = sub.add_parser("hook", help="Claude Code hook handlers (used by the plugin)")
-    hk.add_argument("name", choices=["session-start", "guard-runs", "guard"])
+    hk.add_argument("name", choices=["session-start", "guard-runs", "guard", "stop-check"])
     hk.set_defaults(func=lambda a: __import__("marble.hooks", fromlist=["main"]).main([a.name]))
 
     rpl = sub.add_parser("replay", help="record/replay agent behaviour for deterministic tests").add_subparsers(
@@ -728,6 +744,8 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--max-hours", type=float)
     pt.add_argument("--recent-hours", type=float, default=24, help="ignore unfinished runs older than this")
     pt.add_argument("--all", action="store_true", help="also list finished tasks")
+    pt.add_argument("--ack", nargs="+", metavar="DIR", help="acknowledge needs-human tasks (until new activity)")
+    pt.add_argument("--note")
     pt.add_argument("--json", action="store_true")
     pt.set_defaults(func=cmd_patrol)
 
