@@ -54,6 +54,7 @@ class AgentResult:
     num_turns: int = 0
     error: str | None = None
     log_path: str = ""
+    leftovers: list[str] = field(default_factory=list)   # processes still alive after the agent exited (killed)
 
 
 def claude_binary() -> str:
@@ -70,6 +71,8 @@ def _settings(call: AgentCall) -> dict:
     guard = f"{shlex.quote(sys.executable)} -m marble.hooks guard"
     # Read: no whole-file reads of large files (any role). Edits: only editable files (editing roles).
     matcher = "Read|Edit|Write|MultiEdit|NotebookEdit" if call.editable is not None else "Read"
+    if "Bash" in call.tools:
+        matcher += "|Bash"                      # no detached / background processes (marble.hooks.check_bash)
     s["hooks"] = {"PreToolUse": [{"matcher": matcher,
                                   "hooks": [{"type": "command", "command": guard, "timeout": 30}]}]}
     return s
@@ -106,6 +109,7 @@ def run_agent(call: AgentCall, log_dir: Path) -> AgentResult:
     (log_dir / f"{stem}.prompt.md").write_text(f"# system (appended)\n\n{call.system}\n\n# prompt\n\n{call.prompt}\n")
     env = dict(os.environ)
     env.update(call.env)
+    env["MARBLE_WORKER"] = "1"                  # enables the worker-only Bash guard
     # The guard hook runs `python -m marble.hooks`: make sure this package is importable.
     src_root = str(Path(__file__).resolve().parents[1])
     env["PYTHONPATH"] = src_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -131,6 +135,7 @@ def run_agent(call: AgentCall, log_dir: Path) -> AgentResult:
     if err:
         (log_dir / f"{stem}.stderr.txt").write_text(err)
     dur = time.monotonic() - t0
+    leftovers = reap(proc, Path(call.cwd) if call.editable is not None else None)
     try:
         data = json.loads(out)
     except json.JSONDecodeError:
@@ -139,7 +144,7 @@ def run_agent(call: AgentCall, log_dir: Path) -> AgentResult:
     res = AgentResult(
         role=call.role, ok=not data.get("is_error", False) and data.get("subtype") == "success",
         text=data.get("result") or "", cost_usd=float(data.get("total_cost_usd") or 0.0),
-        duration_s=dur, num_turns=int(data.get("num_turns") or 0), log_path=str(raw_path),
+        duration_s=dur, num_turns=int(data.get("num_turns") or 0), log_path=str(raw_path), leftovers=leftovers,
     )
     if call.schema is not None:
         res.output = data.get("structured_output")
@@ -150,6 +155,46 @@ def run_agent(call: AgentCall, log_dir: Path) -> AgentResult:
     if not res.ok and res.error is None:
         res.error = f"agent ended with {data.get('subtype')}: {str(data.get('result') or '')[:800]}"
     return res
+
+
+def reap(proc: subprocess.Popen, worktree: Path | None = None) -> list[str]:
+    """After an agent exits: kill whatever it left running. Its own process group always (it ran in a new
+    session), and for editing roles every process whose working directory is inside its worktree (catches
+    jobs that escaped the group with setsid). Returns descriptions of what was killed."""
+    killed = []
+    try:
+        import psutil
+    except ImportError:                                      # pragma: no cover
+        psutil = None
+    victims = []
+    if psutil is not None:
+        me = {os.getpid(), *(p.pid for p in psutil.Process().parents())}
+        root = str(Path(worktree).resolve()) if worktree else None
+        for p in psutil.process_iter(["pid", "cmdline"]):
+            if p.pid in me:
+                continue
+            try:
+                in_group = os.getpgid(p.pid) == proc.pid
+                in_wt = False
+                if root and not in_group:
+                    cwd = p.cwd()
+                    in_wt = cwd == root or cwd.startswith(root + os.sep)
+            except (psutil.Error, OSError):
+                continue
+            if in_group or in_wt:
+                victims.append(p)
+        for p in victims:
+            try:
+                killed.append(f"pid {p.pid}: {' '.join(p.info.get('cmdline') or [])[:160]}")
+                p.kill()
+            except psutil.Error:
+                pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return killed
 
 
 def _kill_group(proc: subprocess.Popen) -> None:

@@ -753,6 +753,22 @@ cross-run memory of families. Tests: tests/test_explore.py.
 
 ---
 
+### 12.9 Stall hardening (2026-12-01, after stall-incident-report.md)
+
+The report (a subagent-dispatch workflow, not MARBLE) found agents that started a long job, ended their turn on
+"I'll wait", and were never woken. MARBLE's controller is synchronous (blocking agent and eval calls with
+timeouts), commits every candidate before evaluating it, and has a supervisor; the remaining exposures and fixes:
+1. **Workers may not detach.** `marble.hooks.check_bash` (PreToolUse on Bash for worker agents) blocks `nohup`,
+   `setsid`, `disown`, a backgrounding `&`, detached tmux/screen and `run_in_background`.
+2. **Reap after every agent call** (`agents.reap`): the agent's process group, and for editing roles every
+   process whose cwd is inside its worktree (setsid escapes); a `leftover_process` incident is recorded.
+3. **Patrol** (`marble/patrol.py`, `marble patrol`): outside watcher over all runs, experiment drivers
+   (`driver.json`) and leftover processes; states and remedies in the module docstring; acts only on runs
+   active within 24 h; stall threshold = max(20 min, 1.5x the longest agent timeout, 2x eval timeout x repeats,
+   3x median iteration time); restart limits, then *needs human*.
+4. **Wake the session**: the skill runs `marble patrol --watch --fix` as a tracked background task; it exits 0
+   when nothing is active and 3 when a human is needed, which wakes the session. Cron for unattended machines.
+
 ### 12.8 Backlog (deferred, in priority order)
 
 1. **Held-out confirmation of new bests** (found 2026-11-30, ablation-paradigm integrity check): new bests

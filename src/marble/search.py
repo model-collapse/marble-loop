@@ -151,6 +151,10 @@ class Controller:
             res.log_path = str(p)
         self.state.add_cost(role, res.cost_usd, node=node.id, turns=res.num_turns, ok=res.ok,
                             seconds=round(res.duration_s, 1), error=res.error)
+        if res.leftovers:   # the worker left processes running (blocked by the guard, or it slipped through)
+            self.incidents.add(insp.Incident("leftover_process", node.id, f"{role} left {len(res.leftovers)} "
+                                             f"process(es) running after it exited; killed: "
+                                             f"{'; '.join(res.leftovers)[:600]}", action="killed"))
         node.cost_usd = (node.cost_usd or 0.0) + res.cost_usd
         self.log(f"      {'ok' if res.ok else 'FAILED'}  ${res.cost_usd:.3f}  {res.duration_s:.0f}s  {res.num_turns} turns"
                  + (f"  {res.error}" if res.error else ""))

@@ -561,6 +561,25 @@ def cmd_prices_set(args) -> int:
     return 0
 
 
+def cmd_patrol(args) -> int:
+    from . import patrol as P
+    P.RECENT_S = args.recent_hours * 3600
+    if args.watch:
+        return P.watch(Path(args.root), interval_s=args.interval, fix=args.fix, max_hours=args.max_hours,
+                       out=lambda s: print(s, flush=True))
+    res = P.patrol(Path(args.root), fix=args.fix, log=print)
+    if args.json:
+        print(json.dumps(res, indent=1, default=str))
+    else:
+        for t in res["tasks"]:
+            if t["state"] in ("done", "complete") and not args.all:
+                continue
+            print(f"{t['state']:12} {t['kind']:10} {Path(t['path']).name:40} {t['detail'][:120]}"
+                  + (f"  -> {t['action']}" if t["action"] else "") + ("  [NEEDS HUMAN]" if t["needs_human"] else ""))
+        print(P.summary_line(res))
+    return P.HUMAN if res["needs_human"] else 0
+
+
 def cmd_run_status(args) -> int:
     from .runstate import RunState
 
@@ -698,6 +717,19 @@ def build_parser() -> argparse.ArgumentParser:
     erp = ex.add_parser("report", help="aggregate results of an experiment directory")
     erp.add_argument("out")
     erp.set_defaults(func=cmd_experiment_report)
+
+    pt = sub.add_parser("patrol", help="watch all MARBLE tasks from outside and unblock stalls")
+    pt.add_argument("--root", default="runs")
+    pt.add_argument("--fix", action="store_true", help="apply the remedies (restart, kill stalled/leftover)")
+    pt.add_argument("--watch", action="store_true",
+                    help="repeat; exit 0 when nothing is active, 3 when a human is needed (run it as a tracked "
+                         "foreground/background job, never detached)")
+    pt.add_argument("--interval", type=float, default=300)
+    pt.add_argument("--max-hours", type=float)
+    pt.add_argument("--recent-hours", type=float, default=24, help="ignore unfinished runs older than this")
+    pt.add_argument("--all", action="store_true", help="also list finished tasks")
+    pt.add_argument("--json", action="store_true")
+    pt.set_defaults(func=cmd_patrol)
 
     pr = sub.add_parser("prices", help="unit prices (tokens, machine hours) for cost estimates").add_subparsers(
         dest="prices_cmd", required=True)

@@ -105,6 +105,8 @@ def run(exp_path: Path, out: Path, env: dict | None = None, poll_s: float = 5.0)
     (out / "runs").mkdir(parents=True, exist_ok=True)
     (out / "experiment.yaml").write_text(yaml.safe_dump(exp, sort_keys=False))
     (out / "code_version.json").write_text(json.dumps(code_version(), indent=2))   # comparability of controls
+    (out / "driver.json").write_text(json.dumps({"pid": os.getpid(), "spec": str(Path(exp_path).resolve()),
+                                                 "started": time.time()}))           # lets `marble patrol` resume it
     queue = list(cells)
     running: dict[str, tuple[subprocess.Popen, dict]] = {}   # slot name -> (process, cell)
     child_env = dict(os.environ, PYTHONUNBUFFERED="1")

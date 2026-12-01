@@ -6,6 +6,10 @@ is outside the node worktree or does not match the benchmark's editable globs.
 Configuration comes from the environment set by marble.agents:
   MARBLE_WORKTREE  absolute path of the node worktree
   MARBLE_EDITABLE  JSON list of editable globs (relative to the worktree)
+Bash commands that detach a process (`nohup`, `setsid`, `disown`, a trailing `&`, `tmux/screen` in the
+background, `daemonize`) are blocked for worker agents: a detached job outlives the agent's turn, nobody
+consumes its result, and its load distorts later timings (stall-incident-report.md). Run jobs in the
+foreground with a timeout instead.
 Edits made through Bash are not intercepted here; the controller reverts any non-editable change
 before committing (workspace.enforce_editable) and the clean room rejects them at evaluation.
 """
@@ -14,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -41,6 +46,29 @@ def check_read(payload: dict, max_bytes: int = MAX_READ_BYTES) -> str | None:
     if size > max_bytes:
         return (f"{target} is {size / 1024:.0f} KB; reading it in full would flood your context. Read a slice "
                 f"(e.g. offset=1, limit=50), or rely on its size/structure described elsewhere.")
+    return None
+
+
+_QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+_DETACH_WORDS = re.compile(r"(^|[\s;|&(`$])(nohup|setsid|disown|daemonize|start-stop-daemon)\b"
+                           r"|\b(tmux\s+new(-session)?\b[^;&|]*\s-d\b|screen\s+-[a-zA-Z]*d[a-zA-Z]*m)")
+_BG_AMP = re.compile(r"(?<![&>|<0-9])&(?![&>])")   # a backgrounding '&' (not &&, 2>&1, &>, |&, <&)
+
+
+def check_bash(payload: dict) -> str | None:
+    """Block commands that start a detached / background process (worker agents only)."""
+    if payload.get("tool_name") != "Bash":
+        return None
+    ti = payload.get("tool_input") or {}
+    if ti.get("run_in_background"):
+        return ("background jobs are not allowed for MARBLE workers: nothing would consume the result after "
+                "your turn ends. Run the command in the foreground with a timeout.")
+    cmd = _QUOTED.sub("''", ti.get("command") or "")
+    m = _DETACH_WORDS.search(cmd) or _BG_AMP.search(cmd)
+    if m:
+        return (f"detached/background processes are not allowed ({m.group(0).strip()!r}): the job would outlive "
+                "your turn, nobody would consume its result, and its load would distort later timings. Run it in "
+                "the foreground with a timeout (e.g. `timeout 600 <cmd>`), and wait for it.")
     return None
 
 
@@ -77,6 +105,11 @@ def guard() -> int:
     if reason:
         print(f"MARBLE: read blocked: {reason}", file=sys.stderr)
         return 2
+    if os.environ.get("MARBLE_WORKER") == "1":
+        reason = check_bash(payload)
+        if reason:
+            print(f"MARBLE: command blocked: {reason}", file=sys.stderr)
+            return 2
     worktree = os.environ.get("MARBLE_WORKTREE")
     try:
         editable = json.loads(os.environ.get("MARBLE_EDITABLE", "[]"))
