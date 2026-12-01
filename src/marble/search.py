@@ -38,7 +38,7 @@ from .launcher import LocalLauncher
 from .lessons import LessonStore
 from .runstate import Node, RunConfig, RunState
 from .spec import BenchmarkSpec, load_spec, render, validate_spec
-from .workspace import Workspace
+from .workspace import Workspace, WorkspaceError
 
 FAILED_STATUSES = {"failed", "incorrect", "invalid_output", "timeout", "cancelled"}
 HEARTBEAT_S = 10.0
@@ -73,6 +73,26 @@ def improvement(spec: BenchmarkSpec, best: Node, cand: Node) -> tuple[bool, floa
         gain = -gain
     thr = max(spec.noise.min_rel_improvement, 2.0 * max(best.score_rel_std or 0.0, cand.score_rel_std or 0.0))
     return gain > thr, gain, thr
+
+
+def kill_run_processes(run_dir: Path, exclude: set[int] | None = None) -> list[str]:
+    """Kill processes started for this run (tagged MARBLE_RUN_DIR) other than this process and its ancestors."""
+    import psutil
+    me = {os.getpid(), *(p.pid for p in psutil.Process().parents()), *(exclude or set())}
+    rd, killed = str(Path(run_dir).resolve()), []
+    for p in psutil.process_iter(["pid", "cmdline"]):
+        if p.pid in me:
+            continue
+        try:
+            if p.environ().get("MARBLE_RUN_DIR") != rd:
+                continue
+            if any(x.pid in me for x in p.parents()) :
+                continue                      # our own (new) children
+            killed.append(f"pid {p.pid}: {' '.join(p.info.get('cmdline') or [])[:120]}")
+            p.kill()
+        except psutil.Error:
+            continue
+    return killed
 
 
 class Controller:
@@ -316,7 +336,12 @@ class Controller:
 
     # ------------------------------------------------------------------ run
     def recover(self) -> None:
-        """After a crash/restart: close iterations that were interrupted mid-way."""
+        """After a crash/restart: kill what the previous controller left running for this run (its evals and
+        agents are in their own sessions), then close iterations that were interrupted mid-way."""
+        left = kill_run_processes(self.dir)
+        if left:
+            self.incidents.add(insp.Incident("leftover_process", None, f"killed {len(left)} process(es) left by the "
+                                             f"previous controller: {'; '.join(left)[:500]}", action="killed"))
         for n in self.state.nodes():
             if n.status == "created" and n.kind != "root":
                 n.status, n.error, n.finished = "aborted", "interrupted (controller restarted)", time.time()
@@ -331,15 +356,22 @@ class Controller:
             hb.write_text(json.dumps({"t": time.time(), "pid": os.getpid()}))
             stop.wait(HEARTBEAT_S)
 
-    def start(self) -> Node:
-        """Initialise the workspace and evaluate the baseline as the root node (idempotent)."""
+    def start(self) -> Node | None:
+        """Initialise the workspace and evaluate the baseline as the root node (idempotent). Returns the best node,
+        or None if the baseline cannot be evaluated (a configuration error, reported by _run)."""
         if self.state.nodes():
             self.recover()
+            root = self.state.nodes()[0]
+            if self.state.best() is None:      # the baseline was interrupted, or failed earlier: evaluate it again
+                return self._baseline(root)
             return self.state.best()
         self.log(f"Starting run {self.dir.name} on {self.spec.name}")
         self.manifest_path.write_text(json.dumps(protected_manifest(self.spec), indent=2))
         root_sha = self.ws.init(self.spec.repo)
         root = self.state.new_node(None, "root", sha=root_sha)
+        return self._baseline(root)
+
+    def _baseline(self, root: Node) -> Node | None:
         calib = [m for m, c in self.spec.evaluate.items() if c.calibration_only]
         mode = calib[0] if calib else self.cfg.eval_mode
         self.log(f"  root #{root.id}: evaluating baseline (mode {mode or self.spec.default_mode})")
@@ -347,17 +379,21 @@ class Controller:
         root.status, root.finished = "evaluated", time.time()
         self.state.update(root)
         if root.eval_status != "ok":
-            raise RuntimeError(f"baseline evaluation failed: {root.eval_status}: {root.error}")
+            return None
         self.state.set_best(root)
         return root
 
     def run(self) -> Node:
+        from . import runlock
+        runlock.acquire(self.dir, "controller")           # RunLocked if another controller drives this run
+        os.environ["MARBLE_RUN_DIR"] = str(self.dir)        # inherited by every agent and eval: lets us find leftovers
         hb_stop = threading.Event()
         threading.Thread(target=self._heartbeat, args=(hb_stop,), daemon=True).start()
         try:
             return self._run()
         finally:
             hb_stop.set()
+            runlock.release(self.dir, "controller")
 
     def pace(self) -> insp.Pace:
         done = [n for n in self.state.nodes() if n.kind != "root" and n.finished]
@@ -365,7 +401,15 @@ class Controller:
         return insp.Pace(len(done), sum(n.cost_usd or 0.0 for n in done), secs)
 
     def _run(self) -> Node:
-        self.start()
+        if self.start() is None:
+            root = self.state.nodes()[0]
+            stop = (f"config error: baseline evaluation failed ({root.eval_status}): {(root.error or '')[:300]} — "
+                    "the unmodified benchmark does not evaluate; fix the benchmark (`marble bench calibrate`)")
+            self.incidents.add(insp.Incident("config_error", root.id, stop, action="stop run"))
+            self.state.event("run_stopped", reason=stop, cost=self.state.total_cost())
+            self.log(f"\nStopped: {stop}")
+            self.write_report(stop)
+            return root
         no_improve, it = 0, sum(1 for n in self.state.nodes() if n.kind != "root")
         stop = None
         while stop is None:
@@ -427,7 +471,7 @@ class Controller:
                 stop = str(e)
                 break
             last = self.state.nodes()[-1]
-            cfg_err = self._config_error(last)
+            cfg_err = self._config_error()
             if cfg_err:
                 self.incidents.add(insp.Incident("config_error", last.id, cfg_err, action="stop run"))
                 stop = cfg_err
@@ -443,36 +487,62 @@ class Controller:
         self.write_report(stop)
         return best
 
-    def _config_error(self, node: Node) -> str | None:
-        """Repeated integrity failures on files that no agent changed are a configuration error (e.g. the
-        workspace drops protected files), not a search outcome: stop instead of counting them as no progress
-        (cases/2026-12-01-gitignored-protected-files)."""
-        streak = self.__dict__.setdefault("_integrity_streak", [])
-        if node.eval_status != "integrity_error" or not self.cfg.config_error_after:
-            streak.clear()
-            return None
+    def _config_error(self) -> str | None:
+        """Systematic failures that point at the benchmark/workspace, not the search (cases/2026-12-01-...):
+        (a) the last k evaluated candidates failed integrity on the same files, none of which they changed;
+        (b) the last k2 evaluated candidates failed with the same error signature after debugging (e.g. the same
+            import error caused by the environment). Computed from the stored nodes, so restarts and unevaluated
+            nodes (no change, duplicates, agent failures) neither reset nor trigger it."""
         import ast
         import re as _re
-        m = _re.search(r"\[(.*?)\]", node.error or "")
-        try:
-            files = set(ast.literal_eval(f"[{m.group(1)}]")) if m else set()
-        except (ValueError, SyntaxError):
-            files = set()
-        parent = self.state.get(node.parent) if node.parent is not None else None
-        touched = set()
-        if parent and parent.sha and node.sha and parent.sha != node.sha:
-            touched = set(self.ws.git("diff", "--name-only", parent.sha, node.sha).split())
-        unexplained = files - touched
-        if not unexplained:
-            streak.clear()
-            return None
-        streak.append(unexplained)
-        k = self.cfg.config_error_after
-        common = set.intersection(*streak[-k:]) if len(streak) >= k else set()
-        if len(streak) >= k and common:
-            return (f"config error: {k} candidates in a row failed the integrity check on files no agent changed "
-                    f"({sorted(common)[:5]}): {(node.error or '')[:300]} — fix the benchmark/workspace "
-                    "(`marble bench validate`), not the search")
+        k, k2 = self.cfg.config_error_after, self.cfg.config_failure_after
+        evald = [n for n in self.state.nodes() if n.kind != "root" and n.finished and n.eval_status is not None]
+        if k:
+            trail = []
+            for n in reversed(evald):
+                if n.eval_status != "integrity_error":
+                    break
+                trail.append(n)
+            if len(trail) >= k:
+                sets = []
+                for n in trail[:k]:
+                    m = _re.search(r"\[(.*?)\]", n.error or "")
+                    try:
+                        files = set(ast.literal_eval(f"[{m.group(1)}]")) if m else set()
+                    except (ValueError, SyntaxError):
+                        files = set()
+                    parent = self.state.get(n.parent) if n.parent is not None else None
+                    touched = set()
+                    if parent and parent.sha and n.sha and parent.sha != n.sha:
+                        touched = set(x for x in self.ws.git("diff", "--name-only", "-z", parent.sha, n.sha).split("\0") if x)
+                    sets.append(files - touched)
+                common = set.intersection(*sets) if sets else set()
+                if common:
+                    return (f"config error: {k} candidates in a row failed the integrity check on files no agent "
+                            f"changed ({sorted(common)[:5]}): {(trail[0].error or '')[:300]} — fix the "
+                            "benchmark/workspace (`marble bench validate`), not the search")
+        if k2:
+            trail = []
+            for n in reversed(evald):
+                if n.eval_status not in FAILED_STATUSES - {"incorrect"}:
+                    break
+                trail.append(n)
+            if len(trail) >= k2:
+                sigs = {insp.failure_signature(n.error, "") for n in trail[:k2]}
+                trees = {self._tree(n.sha) for n in trail[:k2] if n.sha}
+                if len(sigs) == 1 and len(trees) == k2:
+                    return (f"config error (suspected): {k2} different candidates in a row failed the same way "
+                            f"({trail[0].eval_status}): {(trail[0].error or '')[:300]} — check the benchmark's "
+                            "environment (missing dependency, cache, path); if it is a real search outcome, resume")
+            nodes = self.state.nodes()
+            sus = report.insensitive_eval(nodes)
+            if sus:
+                if nodes[0].score_std:   # noisy benchmark: bit-identical scores cannot be real measurements
+                    return (f"config error (suspected): {sus} — check that the evaluation runs the candidate's code "
+                            "(`marble bench validate --probe`); if these changes truly cannot alter the score, resume")
+                if not any(i.get("kind") == "insensitive_eval" for i in self.incidents.all()):
+                    self.incidents.add(insp.Incident("insensitive_eval", None, f"{sus} (deterministic benchmark, so "
+                                                     "this may be a real plateau)", action="warn"))
         return None
 
     # ------------------------------------------------------------------ goal / target
@@ -599,6 +669,12 @@ class Controller:
             node.error = "budget exhausted"
             self.state.update(node)
             raise
+        except WorkspaceError as e:      # e.g. a commit that cannot be recorded faithfully: not the agent's idea
+            node.status, node.finished, node.error = "aborted", time.time(), f"workspace error: {e}"
+            self.state.update(node)
+            self.incidents.add(insp.Incident("workspace_error", node.id, str(e)[:500], action="aborted node"))
+            self.log(f"    workspace error: {e}")
+            return False
         finally:
             self.ws.remove_worktree(node.id)
 
@@ -873,6 +949,8 @@ class Controller:
         """Earlier node whose code tree is identical to this node's (oscillation / repeated attempt)."""
         tree = self._tree(node.sha)
         for n in self.state.nodes():
+            if n.status in ("aborted", "created") or (n.eval_status is None and n.kind != "root"):
+                continue      # never measured (e.g. interrupted by a restart): regenerating it is not a repeat
             if n.id != node.id and n.sha and self._tree(n.sha) == tree:
                 return n
         return None
@@ -919,7 +997,8 @@ class Controller:
 
     # ------------------------------------------------------------------ report
     def write_report(self, stop: str | None) -> Path:
-        best, root = self.state.best(), self.state.nodes()[0]
+        root = self.state.nodes()[0]
+        best = self.state.best() or root
         if best.id != root.id:
             (self.dir / "best.patch").write_text(self.ws.diff(root.sha, best.sha, max_chars=10**7))
         return report.write_report(self.dir, self.spec.score.key, stop)

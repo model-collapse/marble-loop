@@ -11,6 +11,7 @@ Every call's prompt, system prompt and raw JSON response are written to the node
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -110,6 +111,8 @@ def run_agent(call: AgentCall, log_dir: Path) -> AgentResult:
     env = dict(os.environ)
     env.update(call.env)
     env["MARBLE_WORKER"] = "1"                  # enables the worker-only Bash guard
+    tag = f"{os.getpid()}-{time.time_ns()}"
+    env["MARBLE_AGENT_CALL"] = tag              # inherited by everything the agent starts (survives setsid/chdir)
     # The guard hook runs `python -m marble.hooks`: make sure this package is importable.
     src_root = str(Path(__file__).resolve().parents[1])
     env["PYTHONPATH"] = src_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -118,24 +121,37 @@ def run_agent(call: AgentCall, log_dir: Path) -> AgentResult:
         env["MARBLE_EDITABLE"] = json.dumps(call.editable)
     t0 = time.monotonic()
     raw_path = log_dir / f"{stem}.json"
+    err_path = log_dir / f"{stem}.stderr.txt"
+    wt = Path(call.cwd) if call.editable is not None else None
+    # Output goes to files, not pipes: a process the agent left behind that inherited its stdout would otherwise
+    # keep the pipe open and make us wait for it (review 2026-12-01: 300 s past a 60 s timeout). We wait for the
+    # agent process itself, with its timeout.
     try:
-        proc = subprocess.Popen(build_command(call), cwd=str(call.cwd), env=env, stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-        try:
-            out, err = proc.communicate(call.prompt, timeout=call.timeout_s)
-        except subprocess.TimeoutExpired:
-            _kill_group(proc)
-            out, err = proc.communicate()
-            raw_path.write_text(out or "")
-            return AgentResult(role=call.role, ok=False, error=f"agent timed out after {call.timeout_s:.0f}s",
-                               duration_s=time.monotonic() - t0, log_path=str(raw_path))
+        with open(raw_path, "w") as fo, open(err_path, "w") as fe:
+            proc = subprocess.Popen(build_command(call), cwd=str(call.cwd), env=env, stdin=subprocess.PIPE,
+                                    stdout=fo, stderr=fe, text=True, start_new_session=True)
+            try:
+                proc.stdin.write(call.prompt)
+                proc.stdin.close()
+            except (BrokenPipeError, OSError):
+                pass
+            try:
+                proc.wait(timeout=call.timeout_s)
+            except subprocess.TimeoutExpired:
+                _kill_group(proc)
+                left = reap(proc, wt, tag)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=30)
+                return AgentResult(role=call.role, ok=False, error=f"agent timed out after {call.timeout_s:.0f}s",
+                                   duration_s=time.monotonic() - t0, log_path=str(raw_path), leftovers=left)
     except OSError as e:
         return AgentResult(role=call.role, ok=False, error=f"cannot start claude: {e}")
-    raw_path.write_text(out or "")
-    if err:
-        (log_dir / f"{stem}.stderr.txt").write_text(err)
+    out = raw_path.read_text(errors="replace")
+    err = err_path.read_text(errors="replace") if err_path.exists() else ""
+    if not err:
+        err_path.unlink(missing_ok=True)
     dur = time.monotonic() - t0
-    leftovers = reap(proc, Path(call.cwd) if call.editable is not None else None)
+    leftovers = reap(proc, Path(call.cwd) if call.editable is not None else None, tag)
     try:
         data = json.loads(out)
     except json.JSONDecodeError:
@@ -157,10 +173,11 @@ def run_agent(call: AgentCall, log_dir: Path) -> AgentResult:
     return res
 
 
-def reap(proc: subprocess.Popen, worktree: Path | None = None) -> list[str]:
-    """After an agent exits: kill whatever it left running. Its own process group always (it ran in a new
-    session), and for editing roles every process whose working directory is inside its worktree (catches
-    jobs that escaped the group with setsid). Returns descriptions of what was killed."""
+def reap(proc: subprocess.Popen, worktree: Path | None = None, tag: str | None = None) -> list[str]:
+    """After an agent exits (or times out): kill whatever it left running. Everything carrying its call tag
+    (MARBLE_AGENT_CALL, inherited through setsid, double forks and chdir; Claude Code runs each Bash command in its
+    own session, so process groups do not find them), its own process group, and for editing roles every process
+    whose working directory is inside its worktree. Returns descriptions of what was killed."""
     killed = []
     try:
         import psutil
@@ -175,13 +192,14 @@ def reap(proc: subprocess.Popen, worktree: Path | None = None) -> list[str]:
                 continue
             try:
                 in_group = os.getpgid(p.pid) == proc.pid
+                tagged = bool(tag) and not in_group and p.environ().get("MARBLE_AGENT_CALL") == tag
                 in_wt = False
-                if root and not in_group:
+                if root and not in_group and not tagged:
                     cwd = p.cwd()
                     in_wt = cwd == root or cwd.startswith(root + os.sep)
             except (psutil.Error, OSError):
                 continue
-            if in_group or in_wt:
+            if in_group or tagged or in_wt:
                 victims.append(p)
         for p in victims:
             try:

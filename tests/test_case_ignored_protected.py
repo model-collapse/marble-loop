@@ -131,7 +131,7 @@ def test_failure_dominated_run_is_not_a_result():
         Node(id=i, parent=1, sha=str(i), kind="improve", status="evaluated", eval_status="integrity_error", finished=1.0)
         for i in range(2, 6)] + [Node(id=6, parent=1, sha="6", kind="improve", status="evaluated", eval_status="ok",
                                       finished=1.0)]
-    assert "4/5 candidates failed" in not_a_result("no progress in 6 iterations", nodes)
+    assert "only 1/5 candidates were measured" in not_a_result("no progress in 6 iterations", nodes)
     assert not_a_result("no progress", nodes[:1] + nodes[-1:]) is None
 
 
@@ -195,19 +195,50 @@ def test_wake_owner_and_modes(tmp_path, monkeypatch, fake_claude):
     assert wake.notify(tree, "campaign finished", "x") is None
 
 
-def _stop(payload, monkeypatch, capsys):
+def _stop(payload, monkeypatch, capsys, fn=None):
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    hooks.stop_check()
+    (fn or hooks.stop_check)()
     return json.loads(capsys.readouterr().out)
 
 
-def test_stop_hook_requires_a_watcher_for_live_runs(tmp_path, monkeypatch, capsys):
+def _watcher(home: Path, roots):
+    import psutil
+    me = psutil.Process()
+    (home / "watchers").mkdir(parents=True, exist_ok=True)
+    (home / "watchers" / f"{me.pid}.json").write_text(json.dumps(
+        {"pid": me.pid, "create_time": me.create_time(), "uid": __import__("os").getuid(),
+         "roots": [str(Path(r).resolve()) for r in roots]}))
+
+
+def test_stop_hook_requires_a_covering_watcher(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    monkeypatch.setenv("MARBLE_HOME", str(home))
     root = (tmp_path / "runs").resolve()
-    procs = [{"pid": 1, "role": "supervisor", "target": str(root / "argemb-c1" / "trees" / "t0"), "cmdline": "x"}]
+    target = root / "argemb-c1" / "trees" / "t0"
+    procs = [{"pid": 1, "role": "supervisor", "target": str(target), "cmdline": "x"}]
     monkeypatch.setattr(P, "marble_processes", lambda: procs)
     out = _stop({"cwd": str(tmp_path)}, monkeypatch, capsys)
-    assert out["decision"] == "block" and "marble patrol" in out["reason"] and "run_in_background" in out["reason"]
+    assert out["decision"] == "block" and f"--root {root}" in out["reason"] and "run_in_background" in out["reason"]
     assert _stop({"cwd": str(tmp_path), "stop_hook_active": True}, monkeypatch, capsys) == {}
-    procs.append({"pid": 2, "role": "patrol", "target": None, "cmdline": "marble patrol --watch --fix"})
+    _watcher(home, [tmp_path / "elsewhere"])                       # a watcher on another root does not count
+    assert _stop({"cwd": str(tmp_path)}, monkeypatch, capsys)["decision"] == "block"
+    _watcher(home, [root])
     assert _stop({"cwd": str(tmp_path)}, monkeypatch, capsys) == {}
-    assert _stop({"cwd": "/somewhere/else"}, monkeypatch, capsys) == {}       # other projects' runs: not ours
+    sub = _stop({"cwd": str(tmp_path)}, monkeypatch, capsys, fn=hooks.subagent_stop_check)
+    assert sub == {}                                               # covered: the subagent may finish
+
+
+def test_stop_hook_sees_registered_tasks_outside_runs(tmp_path, monkeypatch, capsys):
+    from marble import runlock, wake
+    home = tmp_path / "home"
+    monkeypatch.setenv("MARBLE_HOME", str(home))
+    monkeypatch.setattr(P, "marble_processes", lambda: [])
+    exp = tmp_path / "elsewhere" / "exp"
+    exp.mkdir(parents=True)
+    wake.register_task(exp, "experiment", "sess-1")
+    with runlock.hold(exp, "driver"):
+        out = _stop({"cwd": str(tmp_path), "session_id": "sess-1"}, monkeypatch, capsys)
+        assert out["decision"] == "block" and str(exp.parent) in out["reason"]
+        sub = _stop({"cwd": str(tmp_path), "session_id": "sess-1"}, monkeypatch, capsys, fn=hooks.subagent_stop_check)
+        assert sub["decision"] == "block" and "Do not wait" in sub["reason"]
+    assert _stop({"cwd": str(tmp_path), "session_id": "sess-1"}, monkeypatch, capsys) == {}   # driver gone

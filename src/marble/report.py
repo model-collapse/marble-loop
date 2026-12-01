@@ -133,23 +133,43 @@ FAILURE_STATUSES = {"integrity_error", "failed", "timeout", "invalid_output", "c
 
 
 def failure_share(nodes) -> tuple[int, int, dict[str, int]]:
-    """(failed, attempted, counts by status) over non-root candidates; integrity/eval failures and bugs."""
+    """(unmeasured, attempted, counts by reason) over finished non-root candidates. A candidate is *measured* when
+    it was evaluated (status evaluated, any eval_status that produced a verdict: ok or incorrect). Everything else
+    — integrity/eval failures, bugs, agent failures, no change, duplicates, interruptions — was not measured."""
     att = [n for n in nodes if n.kind != "root" and n.finished]
     counts: dict[str, int] = defaultdict(int)
     for n in att:
-        k = n.eval_status if n.eval_status in FAILURE_STATUSES else (n.status if n.status in ("buggy", "aborted") else None)
-        if k:
-            counts[k] += 1
+        if n.status == "evaluated" and n.eval_status in ("ok", "incorrect"):
+            continue
+        counts[n.eval_status if n.eval_status in FAILURE_STATUSES else (n.status or "unknown")] += 1
     return sum(counts.values()), len(att), dict(counts)
 
 
 def not_a_result(stop: str | None, nodes) -> str | None:
     """Why a finished run's outcome must not be read as a search result (None if it may)."""
-    failed, att, counts = failure_share(nodes)
+    unmeasured, att, counts = failure_share(nodes)
+    measured = att - unmeasured
     if stop and stop.startswith("config error"):
-        return f"the run stopped on a configuration error; {failed}/{att} candidates failed ({counts})"
-    if att >= 3 and failed / att >= 0.6:
-        return f"{failed}/{att} candidates failed before being measured ({counts}); check the benchmark setup"
+        return f"the run stopped on a configuration error; {measured}/{att} candidates were measured ({counts})"
+    if att >= 1 and measured == 0:
+        return f"none of the {att} candidates was measured ({counts}); check the benchmark setup"
+    if att >= 3 and measured / att < 0.4:
+        return f"only {measured}/{att} candidates were measured ({counts}); check the benchmark setup"
+    return None
+
+
+def insensitive_eval(nodes, k: int = 3) -> str | None:
+    """k measured candidates with code changes whose score is bit-identical to the baseline's: the evaluation may
+    not be running the candidate (editable install, absolute path into the original project, cached results)."""
+    root = nodes[0] if nodes else None
+    if root is None or root.score is None:
+        return None
+    same = [n for n in nodes[1:] if n.status == "evaluated" and n.eval_status == "ok" and n.sha and n.sha != root.sha
+            and n.score == root.score]
+    ok = [n for n in nodes[1:] if n.status == "evaluated" and n.eval_status == "ok"]
+    if len(same) >= k and len(same) == len(ok):
+        return (f"all {len(same)} measured candidates scored exactly the baseline ({root.score!r}) although their code "
+                "differs: the evaluation may not be running the candidate (editable install, absolute path, cache)")
     return None
 
 
@@ -162,7 +182,8 @@ def build_report(run_dir: Path, score_key: str | None = None, stop: str | None =
     if not nodes:
         return f"# MARBLE run report\n\n(no nodes yet in {run_dir})\n"
     ev = st.events()
-    root, best = nodes[0], st.best()
+    root = nodes[0]
+    best = st.best() or root
     lessons = open_store(run_dir)
     incs = IncidentLog(run_dir).all()
     stop = stop or next((e.get("reason") for e in reversed(ev) if e["type"] == "run_stopped"), None)
@@ -178,6 +199,7 @@ def build_report(run_dir: Path, score_key: str | None = None, stop: str | None =
          f"- nodes: {len(nodes)}; new bests: {sum(1 for e in ev if e['type'] == 'new_best') - 1}",
          *([f"- ⚠ **NOT A SEARCH RESULT: {why}.** 'best = baseline' here does not mean the ideas failed."]
            if (why := not_a_result(stop, nodes)) else []),
+         *([f"- ⚠ **SUSPICIOUS: {sus}.**"] if (sus := insensitive_eval(nodes)) else []),
          f"- baseline: {score_key} = {_fmt(root.score)}",
          f"- **best: node #{best.id}, {score_key} = {_fmt(best.score)}**"
          + (f" (confirmation eval: {_fmt(best.full_score)})" if best.full_score is not None else ""), ""]

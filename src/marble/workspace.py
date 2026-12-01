@@ -18,6 +18,16 @@ GIT_ENV = {
     "GIT_AUTHOR_NAME": "MARBLE", "GIT_AUTHOR_EMAIL": "marble@localhost",
     "GIT_COMMITTER_NAME": "MARBLE", "GIT_COMMITTER_EMAIL": "marble@localhost",
     "GIT_TERMINAL_PROMPT": "0",
+    # The machine's git configuration must not change what a candidate contains (review 2026-12-01): no system or
+    # global config, no global excludes, no hooks, no signing, no path quoting (also for runs created earlier).
+    "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_COUNT": "6",
+    "GIT_CONFIG_KEY_0": "core.excludesFile", "GIT_CONFIG_VALUE_0": os.devnull,
+    "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": os.devnull,
+    "GIT_CONFIG_KEY_2": "commit.gpgSign", "GIT_CONFIG_VALUE_2": "false",
+    "GIT_CONFIG_KEY_3": "core.quotePath", "GIT_CONFIG_VALUE_3": "false",
+    "GIT_CONFIG_KEY_4": "core.fileMode", "GIT_CONFIG_VALUE_4": "true",
+    "GIT_CONFIG_KEY_5": "core.symlinks", "GIT_CONFIG_VALUE_5": "true",
 }
 
 
@@ -51,7 +61,7 @@ class Workspace:
             raise WorkspaceError(f"workspace already initialised: {self.repo}")
         self.repo.mkdir(parents=True)
         self.nodes_dir.mkdir(parents=True, exist_ok=True)
-        self.git("init", "-q", "-b", "marble")
+        self.git("init", "-q", "--template=", "-b", "marble")      # no template hooks
         # Ignore caches via info/exclude (a .gitignore would itself be a non-editable change).
         excl = self.repo / ".git" / "info" / "exclude"
         excl.parent.mkdir(parents=True, exist_ok=True)
@@ -105,13 +115,8 @@ class Workspace:
         """Files changed in the worktree relative to its HEAD: tracked, untracked, and untracked files that the
         project's .gitignore hides (an agent's new file must not vanish because it matches e.g. `data/`);
         MARBLE's own cache patterns (info/exclude) stay ignored."""
-        out = self.git("status", "--porcelain", "-uall", "--no-renames", cwd=wt)
-        files = []
-        for line in out.splitlines():
-            path = line[3:]
-            if path.startswith('"') and path.endswith('"'):
-                path = path[1:-1]
-            files.append(path)
+        out = self.git("status", "--porcelain=v1", "-z", "-uall", "--no-renames", cwd=wt)
+        files = [entry[3:] for entry in out.split("\0") if len(entry) > 3]
         return sorted(set(files) | set(self.ignored_new_files(wt)))
 
     def ignored_new_files(self, wt: Path) -> list[str]:
@@ -131,7 +136,7 @@ class Workspace:
         for f in self.changed_files(wt):
             if match_any(f, editable):
                 continue
-            tracked = self.git("ls-files", "--error-unmatch", f, cwd=wt, check=False).strip()
+            tracked = self.git("ls-files", "--error-unmatch", "--", f, cwd=wt, check=False).strip()
             if tracked:
                 self.git("checkout", "-q", "HEAD", "--", f, cwd=wt)
             else:
@@ -152,7 +157,10 @@ class Workspace:
         if hidden:   # editable files the agent created under an ignored path (enforce_editable removed the rest)
             self.git("--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul", cwd=wt,
                      input="\0".join(hidden) + "\0")
-        self.git("commit", "-q", "-m", message, cwd=wt)
+        self.git("commit", "-q", "--no-verify", "-m", message, cwd=wt)
+        left = self.changed_files(wt)
+        if left:      # what is evaluated (the worktree) must be exactly what is recorded (the commit)
+            raise WorkspaceError(f"worktree differs from its commit after committing: {left[:10]}")
         return self.head(cwd=wt)
 
     def diff(self, a: str, b: str, max_chars: int = 40_000) -> str:

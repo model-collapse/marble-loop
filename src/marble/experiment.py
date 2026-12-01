@@ -88,6 +88,82 @@ def _slots(exp: dict, needs_gpu: bool) -> list[dict]:
             for k in range(max(1, len(avail) // per))]
 
 
+def _cell_live(d: Path) -> bool:
+    from . import runlock
+    return bool(runlock.holder(d, "supervisor") or runlock.holder(d, "controller"))
+
+
+def _cell_done(d: Path) -> bool:
+    p = d / "events.jsonl"
+    if not p.exists():
+        return False
+    types = [json.loads(l).get("type") for l in p.read_text().splitlines() if l.strip()]
+    if "run_stopped" not in types:
+        return False
+    last = len(types) - 1 - types[::-1].index("run_stopped")
+    return not any(t in ("supervisor_start", "node_created") for t in types[last + 1:]) and not _cell_live(d)
+
+
+def _drive(exp: dict, cells: list[dict], out: Path, env: dict | None, poll_s: float) -> None:
+    """Run the cells on the slots. Each cell runs under its own supervisor; the driver records its exit code.
+    A restarted driver adopts the cells it had started: live ones keep their slot, dead unfinished ones are resumed."""
+    queue = list(cells)
+    running: dict[str, tuple[subprocess.Popen | None, dict]] = {}   # slot name -> (process or None if adopted, cell)
+    child_env = dict(os.environ, PYTHONUNBUFFERED="1")
+    child_env.update(env or {})
+    by_gpu: dict[bool, list[dict]] = {}
+    cells_log = out / "cells.jsonl"
+    for cell in list(queue):                          # adopt (driver restart)
+        d = out / "runs" / cell["id"]
+        if not (d / "tree.sqlite").exists():
+            continue
+        if _cell_done(d):
+            queue.remove(cell)
+        elif _cell_live(d):
+            res = d.parent / f"{cell['id']}.resources.yaml"
+            slot = ((yaml.safe_load(res.read_text()) or {}).get("slots") or [{}])[0] if res.exists() else {}
+            running[slot.get("name", cell["id"])] = (None, cell)
+            queue.remove(cell)
+    while queue or running:
+        for name, (p, cell) in list(running.items()):
+            d = out / "runs" / cell["id"]
+            if p is None:
+                if not _cell_live(d):
+                    del running[name]
+                continue
+            rc = p.poll()
+            if rc is not None:
+                del running[name]
+                with cells_log.open("a") as f:
+                    f.write(json.dumps({"cell": cell["id"], "rc": rc, "t": time.time()}) + "\n")
+        for cell in list(queue):
+            needs_gpu = load_spec(cell["benchmark"]).mode(None).resources.gpu > 0
+            slots = by_gpu.setdefault(needs_gpu, _slots(exp, needs_gpu))
+            free = [s for s in slots if s["name"] not in running and bool(s.get("gpus")) == needs_gpu]
+            if not free:
+                continue
+            slot = free[0]
+            d = out / "runs" / cell["id"]
+            res_p = d.parent / f"{cell['id']}.resources.yaml"
+            if not (d / "tree.sqlite").exists():        # new cell (an existing, unfinished one is resumed as it is)
+                d.mkdir(parents=True, exist_ok=True)
+                res_p.write_text(yaml.safe_dump({"schema_version": 1, "slots": [slot]}, sort_keys=False))
+                cfg = RunConfig(benchmark=cell["benchmark"], seed=cell["seed"])
+                for k, v in {**(exp.get("per_run") or {}), **(exp["variants"][cell["variant"]] or {})}.items():
+                    setattr(cfg, k, v)
+                RunState(d).save_config(cfg)
+            else:
+                res_p.write_text(yaml.safe_dump({"schema_version": 1, "slots": [slot]}, sort_keys=False))
+            cmd = [sys.executable, "-m", "marble.cli", "run", "supervise", str(d), "--resources", str(res_p)]
+            with open(d.parent / f"{cell['id']}.log", "ab") as log:
+                p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                     start_new_session=True, env=child_env)
+            running[slot["name"]] = (p, cell)
+            queue.remove(cell)
+        if queue or running:
+            time.sleep(poll_s)
+
+
 def code_version() -> dict:
     """The MARBLE commit an experiment runs on (and whether the working tree had uncommitted changes)."""
     root = Path(__file__).resolve().parents[2]
@@ -103,48 +179,18 @@ def run(exp_path: Path, out: Path, env: dict | None = None, poll_s: float = 5.0)
     cells = matrix(exp, Path(exp_path).resolve().parent)
     out = Path(out).resolve()
     (out / "runs").mkdir(parents=True, exist_ok=True)
+    from . import runlock
+    runlock.acquire(out, "driver")                 # RunLocked if another driver already runs this experiment
     (out / "experiment.yaml").write_text(yaml.safe_dump(exp, sort_keys=False))
     (out / "code_version.json").write_text(json.dumps(code_version(), indent=2))   # comparability of controls
     from . import wake
     wake.record(out)
     (out / "driver.json").write_text(json.dumps({"pid": os.getpid(), "spec": str(Path(exp_path).resolve()),
                                                  "started": time.time()}))           # lets `marble patrol` resume it
-    queue = list(cells)
-    running: dict[str, tuple[subprocess.Popen, dict]] = {}   # slot name -> (process, cell)
-    child_env = dict(os.environ, PYTHONUNBUFFERED="1")
-    child_env.update(env or {})
-    by_gpu: dict[bool, list[dict]] = {}
-    while queue or running:
-        for name, (p, cell) in list(running.items()):
-            if p.poll() is not None:
-                del running[name]
-        for cell in list(queue):
-            needs_gpu = load_spec(cell["benchmark"]).mode(None).resources.gpu > 0
-            slots = by_gpu.setdefault(needs_gpu, _slots(exp, needs_gpu))
-            free = [s for s in slots if s["name"] not in running and bool(s.get("gpus")) == needs_gpu]
-            if not free:
-                continue
-            slot = free[0]
-            d = out / "runs" / cell["id"]
-            if (d / "tree.sqlite").exists():           # resumable: skip finished cells
-                queue.remove(cell)
-                continue
-            d.mkdir(parents=True, exist_ok=True)
-            res = {"schema_version": 1, "slots": [slot]}
-            (d.parent / f"{cell['id']}.resources.yaml").write_text(yaml.safe_dump(res, sort_keys=False))
-            cfg = RunConfig(benchmark=cell["benchmark"], seed=cell["seed"])
-            for k, v in {**(exp.get("per_run") or {}), **(exp["variants"][cell["variant"]] or {})}.items():
-                setattr(cfg, k, v)
-            RunState(d).save_config(cfg)
-            cmd = [sys.executable, "-m", "marble.cli", "run", "resume", str(d), "--resources",
-                   str(d.parent / f"{cell['id']}.resources.yaml")]
-            with open(d.parent / f"{cell['id']}.log", "ab") as log:
-                p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     start_new_session=True, env=child_env)
-            running[slot["name"]] = (p, cell)
-            queue.remove(cell)
-        if queue or running:
-            time.sleep(poll_s)
+    try:
+        _drive(exp, cells, out, env, poll_s)
+    finally:
+        runlock.release(out, "driver")
     res = results(out)
     try:
         from . import wake
@@ -184,7 +230,10 @@ def results(out: Path) -> dict:
         ev = st.events()
         bests = [e for e in ev if e["type"] == "new_best"]
         t_best = (bests[-1]["t"] - ev[0]["t"]) / 60 if len(bests) > 1 else 0.0
-        val = best.full_score if best.full_score is not None else best.score
+        if best is None:                    # baseline never evaluated (failed or interrupted): not a search result
+            val = None
+        else:
+            val = best.full_score if best.full_score is not None else best.score
         # best (quick-mode) score after k candidates: when do variants diverge?
         better = (lambda a, b: a > b) if direction == "maximize" else (lambda a, b: a < b)
         traj, cur = {}, nodes[0].score

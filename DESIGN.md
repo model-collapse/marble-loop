@@ -790,6 +790,42 @@ files"; trees stopped on "no progress" reporting best = baseline; nobody was wok
 7. Plugin Stop hook (`marble hook stop-check`): blocks the turn end once while live runs under the project
    have no `marble patrol --watch`.
 
+### 12.11 Team review of stall resistance and its fixes (2026-12-01)
+
+Four independent reviewers (stall pattern, setup failures, watchdog robustness, hands-on fault injection) found
+~35 issues in the first hardening; the main ones, all fixed and covered by `tests/integration/` (34 tests, real
+processes, replay agent, fake `claude`, zero cost; run with the normal suite):
+- **Liveness from locks** (`marble/runlock.py`): controller, supervisor and experiment driver hold fcntl locks
+  (pid + process start time); a second controller/supervisor/driver is refused (exit 75); the patrol and hooks
+  read the locks (command lines only as a fallback). The patrol had started second controllers on live runs.
+- **Baseline**: a killed or failing baseline is re-evaluated / stopped as `config error: baseline evaluation
+  failed` instead of crashing every restart; results and reports handle runs without a best.
+- **Measured candidates**: `not_a_result` counts measured candidates (no change, duplicates, integrity/eval
+  failures are unmeasured); the config-error check works from the stored history (not reset by unevaluated nodes,
+  survives restarts) and also stops on k different candidates failing the same way; bit-identical scores on a
+  noisy benchmark stop as a suspected config error; `bench validate --probe` / `run plan` check that breaking an
+  editable file changes the evaluation (editable installs, absolute paths).
+- **Patrol**: per-task isolation (`unreadable`), frozen supervisors, long pauses, age-gated escalation, abandoned
+  runs flagged (never revived), experiment acks expire on activity, one fixing patrol per root, leftovers found by
+  the MARBLE_RUN_DIR tag, `--watch` exit codes 0/3/4/2/1, several `--root`s, watcher registry, opt-in cron.
+- **Wake**: delivered only on exit 0, retried (3x, backoff) then reported; key = event + progress epoch; a launch
+  without a session says so; per-user task registry; supervisor crash handler; experiment cells run under
+  supervisors and the driver adopts them after a restart; `marble research run` no longer blocks.
+- **Hooks**: Stop requires a watcher of this user whose root covers each live task (registry finds tasks outside
+  runs/); new SubagentStop hook; dirty-tree note.
+- **Workers**: the Bash guard looks inside `bash -c`/`eval` and catches Python detaching, systemd-run, at, crontab,
+  docker -d; agents are reaped by a per-call env tag (also on timeout); agent output goes to files (a leftover
+  holding the pipe made a 60 s timeout last 300 s); recovery kills a dead controller's evals; an interrupted
+  candidate is not rejected as a duplicate.
+- **Git isolation**: no system/global git config, excludes, hooks or signing in run repos (env, also for old runs);
+  NUL-separated paths; the worktree must equal its commit after each commit; workspace errors abort the node.
+
+Residual risks the reviewers agreed code cannot remove: a model that ignores the hook's single block or the skill;
+wake delivery depends on Claude Code (`--bg --resume` into an open session or a teammate is not verified); a reboot
+with the session closed and no cron; evaluations whose result depends on external state or cannot vary; partial
+shadowing the probe does not exercise; locks on network filesystems. Mitigations: the opt-in cron watcher, and
+the lead session checking ground truth (processes, GPU use, logs, git status) instead of trusting reports.
+
 ### 12.8 Backlog (deferred, in priority order)
 
 1. **Held-out confirmation of new bests** (found 2026-11-30, ablation-paradigm integrity check): new bests

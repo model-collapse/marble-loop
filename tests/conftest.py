@@ -52,7 +52,9 @@ def make_bench(tmp_path: Path, eval_body: str, *, solution: str = "VALUE = 1.0\n
 
 
 @pytest.fixture(autouse=True)
-def _no_session_wakeups(monkeypatch):
+def _no_session_wakeups(monkeypatch, tmp_path):
     """Tests run inside Claude Code sessions: never wake a real session from a test."""
     monkeypatch.setenv("MARBLE_WAKE", "off")
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("MARBLE_CLAUDE", raising=False)
+    monkeypatch.setenv("MARBLE_HOME", str(tmp_path / ".marble-home"))   # never touch the real ~/.marble

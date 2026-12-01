@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -50,9 +52,32 @@ def check_read(payload: dict, max_bytes: int = MAX_READ_BYTES) -> str | None:
 
 
 _QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
-_DETACH_WORDS = re.compile(r"(^|[\s;|&(`$])(nohup|setsid|disown|daemonize|start-stop-daemon)\b"
-                           r"|\b(tmux\s+new(-session)?\b[^;&|]*\s-d\b|screen\s+-[a-zA-Z]*d[a-zA-Z]*m)")
+_DETACH_WORDS = re.compile(
+    r"(^|[\s;|&(`$])(nohup|setsid|disown|daemonize|start-stop-daemon|systemd-run|crontab|batch)\b"
+    r"|(^|[\s;|&(`$])at\s+(now|-f|-t|\d|midnight|noon|teatime|tomorrow)"
+    r"|\b(tmux\s+new(-session)?\b[^;&|]*\s-d\b|screen\s+-[a-zA-Z]*d[a-zA-Z]*m)"
+    r"|\b(docker|podman)\s+(run|start|compose\s+up|container\s+run)\b[^;&|]*\s(-d|--detach)\b")
 _BG_AMP = re.compile(r"(?<![&>|<0-9])&(?![&>])")   # a backgrounding '&' (not &&, 2>&1, &>, |&, <&)
+# Python that detaches (checked on the raw text: it usually sits inside a quoted -c or heredoc)
+_PY_DETACH = re.compile(r"start_new_session\s*=\s*True|preexec_fn\s*=\s*os\.setsid|\bos\.(fork|forkpty|setsid|"
+                        r"daemon)\s*\(|\bos\.spawn\w*\s*\(\s*os\.P_NOWAIT|multiprocessing\.[\w.]*daemon")
+_SHELL_C = re.compile(r"\b(?:bash|sh|zsh|dash|ksh)\s+(?:-[a-zA-Z]+\s+)*-c\s+('([^']*)'|\"((?:\\.|[^\"\\])*)\")"
+                      r"|\beval\s+('([^']*)'|\"((?:\\.|[^\"\\])*)\")")
+
+
+def _detaches(cmd: str, depth: int = 0) -> str | None:
+    m = _PY_DETACH.search(cmd)
+    if m:
+        return m.group(0)
+    for sm in _SHELL_C.finditer(cmd):                       # look inside bash -c '...' / eval "..."
+        inner = next((g for g in sm.groups()[1:] if g is not None and not g.startswith(("'", '"'))), None)
+        if inner and depth < 3:
+            r = _detaches(inner, depth + 1)
+            if r:
+                return r
+    bare = _QUOTED.sub("''", cmd)
+    m = _DETACH_WORDS.search(bare) or _BG_AMP.search(bare)
+    return m.group(0).strip() if m else None
 
 
 def check_bash(payload: dict) -> str | None:
@@ -63,10 +88,9 @@ def check_bash(payload: dict) -> str | None:
     if ti.get("run_in_background"):
         return ("background jobs are not allowed for MARBLE workers: nothing would consume the result after "
                 "your turn ends. Run the command in the foreground with a timeout.")
-    cmd = _QUOTED.sub("''", ti.get("command") or "")
-    m = _DETACH_WORDS.search(cmd) or _BG_AMP.search(cmd)
-    if m:
-        return (f"detached/background processes are not allowed ({m.group(0).strip()!r}): the job would outlive "
+    found = _detaches(ti.get("command") or "")
+    if found:
+        return (f"detached/background processes are not allowed ({found!r}): the job would outlive "
                 "your turn, nobody would consume its result, and its load would distort later timings. Run it in "
                 "the foreground with a timeout (e.g. `timeout 600 <cmd>`), and wait for it.")
     return None
@@ -218,10 +242,75 @@ def guard_runs() -> int:
     return 0
 
 
+def _lock_held(d: Path) -> bool:
+    from . import runlock
+    return any(runlock.holder(d, r) for r in ("controller", "supervisor", "driver") if (d / f"{r}.lock").exists())
+
+
+def live_tasks(payload: dict) -> tuple[list[str], Path]:
+    """Live MARBLE tasks this session should be watching: tasks it launched (registry, any directory), tasks with
+    held locks under <project>/runs, and (old runs) MARBLE processes working there."""
+    base = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    root = Path(os.environ.get("MARBLE_RUNS_ROOT") or Path(base) / "runs").resolve()
+    sid = payload.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    live: set[str] = set()
+    try:
+        from .wake import registered_tasks
+        for t in registered_tasks():
+            d = Path(t["dir"])
+            mine = (t.get("session_id") and t.get("session_id") == sid) or str(d).startswith(str(root) + os.sep)
+            if not mine:
+                continue
+            dirs = [d] + ([x for x in (d / "trees").iterdir()] if (d / "trees").is_dir() else [])
+            if any(_lock_held(x) for x in dirs):
+                live.add(str(d))
+    except Exception:
+        pass
+    if root.exists():
+        for lock in list(root.glob("*/*.lock")) + list(root.glob("*/*/*.lock")) + list(root.glob("*/*/*/*.lock")):
+            if lock.stem in ("controller", "supervisor", "driver") and _lock_held(lock.parent):
+                live.add(str(lock.parent))
+    try:
+        from .patrol import marble_processes
+        for p in marble_processes():
+            if p["role"] in ("controller", "supervisor", "driver") and p["target"] and \
+                    (p["target"] + os.sep).startswith(str(root) + os.sep):
+                live.add(p["target"])
+    except Exception:
+        pass
+    return sorted(live), root
+
+
+def _uncovered(tasks: list[str]) -> list[str]:
+    from .patrol import live_watchers
+    roots = [r for w in live_watchers() if w.get("uid") == os.getuid() for r in w.get("roots", [])]
+    return [t for t in tasks if not any((t + os.sep).startswith(r.rstrip(os.sep) + os.sep) for r in roots)]
+
+
+def _watch_roots(tasks: list[str], root: Path) -> list[str]:
+    roots = []
+    for t in tasks:
+        r = str(root) if (t + os.sep).startswith(str(root) + os.sep) else str(Path(t).parent)
+        if r not in roots:
+            roots.append(r)
+    return roots
+
+
+def _dirty_note(payload: dict) -> str:
+    try:
+        out = subprocess.run(["git", "status", "--porcelain"], cwd=payload.get("cwd") or os.getcwd(),
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    n = len([l for l in out.splitlines() if l.strip()])
+    return (f" Also: the project has {n} uncommitted change(s); commit work you depend on before yielding."
+            if n else "")
+
+
 def stop_check() -> int:
-    """Stop hook (interactive): do not let the session end its turn while MARBLE tasks it can see are running
-    and nothing watches them (cases/2026-12-01-gitignored-protected-files: a campaign ended unnoticed for 5.75 h).
-    Blocks once (Claude Code sets stop_hook_active on the retry), with instructions to start the watcher."""
+    """Stop hook (main session): do not end the turn while MARBLE tasks this session should watch are running and
+    no watcher of this user covers them (cases/2026-12-01-gitignored-protected-files; review 2026-12-01: a watcher
+    on another root, or tasks outside <project>/runs, used to satisfy the check). Blocks once (stop_hook_active)."""
     try:
         payload = json.load(sys.stdin)
     except json.JSONDecodeError:
@@ -229,33 +318,50 @@ def stop_check() -> int:
     if payload.get("stop_hook_active"):
         print("{}")
         return 0
-    base = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    root = Path(os.environ.get("MARBLE_RUNS_ROOT") or Path(base) / "runs").resolve()
-    try:
-        from .patrol import marble_processes
-        procs = marble_processes()
-    except Exception:
+    tasks, root = live_tasks(payload)
+    missing = _uncovered(tasks)
+    if not missing:
         print("{}")
         return 0
-    live = [p for p in procs if p["role"] in ("controller", "supervisor", "driver") and p["target"]
-            and (p["target"] + os.sep).startswith(str(root) + os.sep)]
-    watching = [p for p in procs if p["role"] == "patrol" and "--watch" in p["cmdline"]]
-    if not live or watching:
-        print("{}")
-        return 0
-    names = sorted({Path(p["target"]).name for p in live})
+    roots = _watch_roots(missing, root)
+    cmd = "marble patrol " + " ".join(f"--root {shlex.quote(r)}" for r in roots) + " --watch --fix --interval 300"
+    names = ", ".join(Path(t).name for t in missing[:6])
     print(json.dumps({"decision": "block", "reason": (
-        f"MARBLE tasks are running under {root} ({', '.join(names[:6])}) but nothing will wake you when they "
-        "finish, stall or need a human. Before ending the turn, start the watcher as a tracked background task "
-        "of this session (Bash with run_in_background; never nohup/&/setsid): "
-        f"`marble patrol --root {root} --watch --fix --interval 300`. When it exits (0 = all finished, "
-        "3 = a human is needed), inspect the tasks and report to the user.")}))
+        f"MARBLE tasks are running ({names}) but no watcher covers them, so nothing will wake you when they finish, "
+        f"stall or need a human. Before ending the turn, start the watcher as a tracked background task of THIS "
+        f"session (Bash with run_in_background; never nohup/&/setsid): `{cmd}`. When it exits (0 all finished, "
+        "3 a human is needed, 4 max hours, 2 nothing found, 1 error), inspect the tasks and report to the user."
+        + _dirty_note(payload))}))
+    return 0
+
+
+def subagent_stop_check() -> int:
+    """SubagentStop hook: a subagent must not wait on MARBLE work (its background notifications reach nobody once
+    it has returned). It should end by handing the run directories to the main session, which starts the watcher."""
+    try:
+        payload = json.load(sys.stdin)
+    except json.JSONDecodeError:
+        payload = {}
+    if payload.get("stop_hook_active"):
+        print("{}")
+        return 0
+    tasks, root = live_tasks(payload)
+    missing = _uncovered(tasks)
+    if not missing:
+        print("{}")
+        return 0
+    print(json.dumps({"decision": "block", "reason": (
+        f"MARBLE tasks are running ({', '.join(Path(t).name for t in missing[:6])}). Do not wait for them in this "
+        "subagent and do not start a watcher here (its completion would reach nobody). Finish now: return the run "
+        "directories and their status to the main session, and tell it to start `marble patrol --watch --fix` "
+        "for them." + _dirty_note(payload))}))
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    cmds = {"guard": guard, "session-start": session_start, "guard-runs": guard_runs, "stop-check": stop_check}
+    cmds = {"guard": guard, "session-start": session_start, "guard-runs": guard_runs, "stop-check": stop_check,
+            "subagent-stop-check": subagent_stop_check}
     if argv[:1] and argv[0] in cmds:
         return cmds[argv[0]]()
     print(f"usage: python -m marble.hooks {{{'|'.join(cmds)}}}", file=sys.stderr)

@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -62,6 +64,13 @@ def cmd_bench_init(args) -> int:
     return 0
 
 
+def _probe_launcher(spec):
+    from .launcher import LocalLauncher, Slot, detect_gpus
+    gpus = detect_gpus() if spec.mode(None).resources.gpu > 0 else []
+    return LocalLauncher([Slot("probe", gpus=tuple(gpus[:max(1, spec.mode(None).resources.gpu)]) if gpus else (),
+                               cpus=os.cpu_count() or 1)])
+
+
 def cmd_validate(args) -> int:
     spec = load_spec(args.benchmark)
     warnings = validate_spec(spec)
@@ -86,6 +95,25 @@ def cmd_validate(args) -> int:
             for e in rt_err:
                 print(f"  - {e}", file=sys.stderr)
         return 2
+    from . import probe as PR
+    src = None
+    if (spec.bench_dir / "source.json").exists():
+        src = Path(json.loads((spec.bench_dir / "source.json").read_text())["source"])
+    info["warnings"] = warnings = warnings + PR.static_warnings(spec, src)
+    if getattr(args, "probe", False):
+        if not args.json:
+            print(f"probing whether the evaluation reads the editable files (up to 3 evaluations) …", flush=True)
+        pr = PR.probe(spec, launcher=_probe_launcher(spec), out_dir=_default_out(spec.name, "probe"),
+                      log=(lambda s: None) if args.json else print)
+        info["probe"] = pr
+        if pr["sensitive"] is False:
+            info["errors"] = pr["warnings"]
+            if args.json:
+                _print(info, True)
+            else:
+                print(f"✗ {spec.name}: {pr['warnings'][0]}", file=sys.stderr)
+            return 2
+        warnings += pr["warnings"]
     if args.candidate:
         try:
             d = check_candidate(spec, Path(args.candidate))
@@ -223,7 +251,7 @@ def cmd_run_start(args) -> int:
     if args.supervise:
         return _supervise(out, args)
     best = ctl.run()
-    print(f"\nbest: node #{best.id} {ctl.spec.score.key}={best.score:.6g}; report: {out / 'report.md'}")
+    print(f"\nbest: node #{best.id} {ctl.spec.score.key}={best.score if best.score is None else format(best.score, '.6g')}; report: {out / 'report.md'}")
     return 0
 
 
@@ -245,6 +273,14 @@ def cmd_run_plan(args) -> int:
     if cal["status"] != "ok":
         print(f"✗ baseline calibration failed: {cal['modes']}", file=sys.stderr)
         return 2
+    if not args.no_probe:
+        from . import probe as PR
+        print("checking that the evaluation reads the editable files (sensitivity probe) …", flush=True)
+        pr = PR.probe(spec, launcher=launcher, out_dir=out / "probe", mode=calib_modes[0], log=print)
+        (out / "probe.json").write_text(json.dumps(pr, indent=2, default=str))
+        if pr["sensitive"] is False:
+            print(f"✗ {pr['warnings'][0]}\n  (skip this check with --no-probe if you are sure)", file=sys.stderr)
+            return 2
     analyze_s = 0.0
     for tool in spec.analyze if not args.no_analyze else []:
         r = run_tool(spec, tool, launcher=launcher, out_dir=out / "analyze" / tool.name)
@@ -307,7 +343,7 @@ def cmd_run_resume(args) -> int:
             setattr(cfg, attr, val)
     ctl = Controller(Path(args.run), _launcher(args), cfg)
     best = ctl.run()
-    print(f"\nbest: node #{best.id} {ctl.spec.score.key}={best.score:.6g}; report: {Path(args.run) / 'report.md'}")
+    print(f"\nbest: node #{best.id} {ctl.spec.score.key}={best.score if best.score is None else format(best.score, '.6g')}; report: {Path(args.run) / 'report.md'}")
     return 0
 
 
@@ -576,24 +612,53 @@ def cmd_prices_set(args) -> int:
 def cmd_patrol(args) -> int:
     from . import patrol as P
     P.RECENT_S = args.recent_hours * 3600
+    roots = [Path(r) for r in (args.root or ["runs"])]
     if args.ack:
         for d in args.ack:
             print(f"acknowledged {P.ack(Path(d), args.note or '')}")
         return 0
+    if args.cron is not None:
+        return _patrol_cron(roots, install=args.cron == "install")
+    log = lambda s: print(s, file=sys.stderr, flush=True)
     if args.watch:
-        return P.watch(Path(args.root), interval_s=args.interval, fix=args.fix, max_hours=args.max_hours,
+        return P.watch(roots, interval_s=args.interval, fix=args.fix, max_hours=args.max_hours,
                        out=lambda s: print(s, flush=True))
-    res = P.patrol(Path(args.root), fix=args.fix, log=print)
+    res = P.patrol(roots, fix=args.fix, log=log)
     if args.json:
         print(json.dumps(res, indent=1, default=str))
     else:
         for t in res["tasks"]:
             if t["state"] in ("done", "complete") and not args.all:
                 continue
-            print(f"{t['state']:12} {t['kind']:10} {Path(t['path']).name:40} {t['detail'][:120]}"
+            print(f"{t['state']:18} {t['kind']:10} {Path(t['path']).name:40} {t['detail'][:120]}"
                   + (f"  -> {t['action']}" if t["action"] else "") + ("  [NEEDS HUMAN]" if t["needs_human"] else ""))
         print(P.summary_line(res))
+        for e in res["errors"]:
+            print(f"! {e}", file=sys.stderr)
     return P.HUMAN if res["needs_human"] else 0
+
+
+def _patrol_cron(roots: list[Path], install: bool) -> int:
+    """Cron entries for an outside watcher that survives closed sessions and reboots (opt-in)."""
+    import shutil
+    marble = shutil.which("marble") or f"{sys.executable} -m marble.cli"
+    claude = shutil.which("claude")
+    path = ":".join(dict.fromkeys([str(Path(sys.executable).parent)] + ([str(Path(claude).parent)] if claude else [])
+                                  + ["/usr/local/bin", "/usr/bin", "/bin"]))
+    rs = " ".join(f"--root {shlex.quote(str(r.resolve()))}" for r in roots)
+    log = shlex.quote(str(roots[0].resolve() / "patrol.log"))
+    body = f"cd {shlex.quote(os.getcwd())} && PATH={path} {marble} patrol {rs} --fix >> {log} 2>&1"
+    lines = [f"*/10 * * * * {body}  # marble-patrol", f"@reboot sleep 60 && {body}  # marble-patrol"]
+    print("\n".join(lines))
+    if not install:
+        print("\n(not installed; run `marble patrol --cron install` to add these lines to your crontab)", file=sys.stderr)
+        return 0
+    cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    keep = [l for l in (cur.stdout.splitlines() if cur.returncode == 0 else []) if "# marble-patrol" not in l]
+    new = "\n".join(keep + lines) + "\n"
+    r = subprocess.run(["crontab", "-"], input=new, text=True, capture_output=True)
+    print("installed" if r.returncode == 0 else f"crontab failed: {r.stderr.strip()}", file=sys.stderr)
+    return r.returncode
 
 
 def cmd_run_status(args) -> int:
@@ -610,7 +675,7 @@ def cmd_run_status(args) -> int:
     print(f"cost ${st.total_cost():.2f} / ${cfg.budget_usd:.2f}   nodes {len(nodes)}   lessons {len(st.lessons())}"
           f"   incidents {len(incs)}")
     if best:
-        print(f"best: node #{best.id} score {best.score:.6g}")
+        print(f"best: node #{best.id} score {best.score if best.score is None else format(best.score, ".6g")}")
     for n in nodes[-args.last:]:
         s = f"{n.score:.6g}" if n.score is not None else "-"
         print(f"  #{n.id:<3} parent {str(n.parent):<4} {n.kind:<8} {n.status:<10} {n.eval_status or '-':<14} "
@@ -664,6 +729,8 @@ def build_parser() -> argparse.ArgumentParser:
     ini.set_defaults(func=cmd_bench_init)
 
     v = bench.add_parser("validate", help="check benchmark.yaml against the repo")
+    v.add_argument("--probe", action="store_true",
+                   help="also check that the evaluation reads the editable files (runs up to 4 evaluations)")
     common(v, launch=False)
     v.add_argument("--candidate", help="also check that a candidate dir only changes editable files")
     v.set_defaults(func=cmd_validate)
@@ -687,7 +754,7 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.set_defaults(func=lambda a: __import__("marble.mcp_server", fromlist=["serve"]).serve(Path(a.runs_root)))
 
     hk = sub.add_parser("hook", help="Claude Code hook handlers (used by the plugin)")
-    hk.add_argument("name", choices=["session-start", "guard-runs", "guard", "stop-check"])
+    hk.add_argument("name", choices=["session-start", "guard-runs", "guard", "stop-check", "subagent-stop-check"])
     hk.set_defaults(func=lambda a: __import__("marble.hooks", fromlist=["main"]).main([a.name]))
 
     rpl = sub.add_parser("replay", help="record/replay agent behaviour for deterministic tests").add_subparsers(
@@ -735,7 +802,7 @@ def build_parser() -> argparse.ArgumentParser:
     erp.set_defaults(func=cmd_experiment_report)
 
     pt = sub.add_parser("patrol", help="watch all MARBLE tasks from outside and unblock stalls")
-    pt.add_argument("--root", default="runs")
+    pt.add_argument("--root", action="append", help="directory to watch (repeatable; default runs)")
     pt.add_argument("--fix", action="store_true", help="apply the remedies (restart, kill stalled/leftover)")
     pt.add_argument("--watch", action="store_true",
                     help="repeat; exit 0 when nothing is active, 3 when a human is needed (run it as a tracked "
@@ -745,6 +812,8 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--recent-hours", type=float, default=24, help="ignore unfinished runs older than this")
     pt.add_argument("--all", action="store_true", help="also list finished tasks")
     pt.add_argument("--ack", nargs="+", metavar="DIR", help="acknowledge needs-human tasks (until new activity)")
+    pt.add_argument("--cron", nargs="?", const="show", choices=["show", "install"],
+                    help="print (or install, with your consent) cron entries for an outside watcher")
     pt.add_argument("--note")
     pt.add_argument("--json", action="store_true")
     pt.set_defaults(func=cmd_patrol)
@@ -867,6 +936,7 @@ def build_parser() -> argparse.ArgumentParser:
     rs.set_defaults(func=cmd_run_start)
 
     rp = run.add_parser("plan", help="probe hardware, calibrate, and propose resources.yaml + resource_plan.md")
+    rp.add_argument("--no-probe", action="store_true", help="skip the evaluation sensitivity probe")
     rp.add_argument("benchmark")
     rp.add_argument("--out", help="plan directory (default: runs/<name>-plan-<time>)")
     rp.add_argument("--hours", type=float, default=2.0)
@@ -920,11 +990,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     from .research import ResearchError
+    from .runlock import RunLocked
     try:
         return args.func(args)
     except ResearchError as e:   # research-layer integrity errors are user-facing messages, not crashes
         print(f"✗ {e}", file=sys.stderr)
         return 2
+    except RunLocked as e:       # a second controller would corrupt the run's search
+        print(f"✗ {e}", file=sys.stderr)
+        return 75
     except SpecError as e:
         print(f"✗ invalid benchmark: {e}", file=sys.stderr)
         return 1

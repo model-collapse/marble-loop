@@ -233,12 +233,32 @@ class Research:
             raise ResearchError(f"{out} already has results")
         cmd = [sys.executable, "-m", "marble.cli", "experiment", "run", str(self._resolve(plan["experiment"])),
                "--out", str(out)]
+        # Launched in its own session and NOT waited for (review 2026-12-01: a blocking call inside a Claude Code
+        # Bash call was moved to the background or killed, leaving the status 'running' forever). The driver records
+        # the session to wake at the end; `marble patrol` watches it; the status is derived from its directory.
+        out.mkdir(parents=True, exist_ok=True)
+        with open(out.parent / f"{out.name}.driver.out", "ab") as f:
+            p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 start_new_session=True)
         self.db.execute("UPDATE experiments SET status='running' WHERE id=?", (eid,))
         self.db.commit()
-        rc = subprocess.call(cmd)
-        self.db.execute("UPDATE experiments SET status=? WHERE id=?", ("ran" if rc == 0 else "failed", eid))
+        print(f"started experiment driver pid {p.pid} for {eid} (output {out}); watch it with "
+              f"`marble patrol --root {out.parent} --watch --fix`")
+        return 0
+
+    def _reconcile(self) -> None:
+        """Derive the status of launched experiments from their output directories."""
+        from . import runlock
+        for e in self.db.execute("SELECT id FROM experiments WHERE status='running'").fetchall():
+            try:
+                out = self._resolve(self.load_plan(e["id"])["sources"][0]["dir"])
+            except (OSError, KeyError, IndexError):
+                continue
+            if (out / "results.json").exists() and not runlock.holder(out, "driver"):
+                self.db.execute("UPDATE experiments SET status='ran' WHERE id=?", (e["id"],))
+            elif not runlock.holder(out, "driver") and (out / "driver.json").exists():
+                self.db.execute("UPDATE experiments SET status='driver stopped' WHERE id=?", (e["id"],))
         self.db.commit()
-        return rc
 
     def _check_frozen(self, eid: str) -> None:
         row = self.db.execute("SELECT plan_sha FROM experiments WHERE id=?", (eid,)).fetchone()
@@ -296,6 +316,7 @@ class Research:
 
     # ------------------------------------------------------------------ report
     def status(self) -> dict:
+        self._reconcile()
         ex = [dict(r) for r in self.db.execute("SELECT id, prereg, status, cost_estimate, mde FROM experiments ORDER BY registered")]
         cl = [dict(r) for r in self.db.execute("SELECT id, text, status FROM claims ORDER BY created, id")]
         return {"question": self.meta["question"], "experiments": ex, "claims": cl}

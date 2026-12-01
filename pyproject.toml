@@ -48,6 +48,7 @@ where = ["src"]
 testpaths = ["tests"]
 markers = [
     "gpu: needs an NVIDIA GPU",
+    "integration: real MARBLE processes, replay agent, fake claude (zero cost; seconds each)",
     "external: needs an external benchmark checkout (KernelBench/AlgoTune/autoresearch)",
     "slow: takes more than ~30 s",
 ]

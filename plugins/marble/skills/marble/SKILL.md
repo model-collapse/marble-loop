@@ -80,7 +80,10 @@ the current project.
    (`--score-file '{out}/score.json'` instead of `--score-regex` if the command writes JSON.)
 5. **Check it measures what it should**: `marble bench calibrate benchmarks/<name> --repeats 2`. It must be
    `ok` with low noise. If it fails or the noise is large, fix the eval command (not the user's code) and
-   re-run `bench init --force`. Show the user the baseline value and the noise.
+   re-run `bench init --force`. Show the user the baseline value and the noise. Then
+   `marble bench validate benchmarks/<name> --probe`: it deliberately breaks an editable file and requires the
+   evaluation to change, and fails when the evaluation runs the original project (an editable install, an absolute
+   path). `marble run plan` runs the same probe.
 6. Continue with **plan**, passing the goal: `marble run plan benchmarks/<name> ... --goal "<goal>"
    [--constraint "<c>"]... [--target <value>]`, then **start**.
 
@@ -126,13 +129,19 @@ right after launching anything long (a run, `marble experiment run`, `marble res
 one watcher **as a tracked background task of this session** (Bash with `run_in_background`; never `nohup`,
 `&` or `setsid` — a detached watcher is unwatched):
 ```
-marble patrol --watch --fix --interval 300
+marble patrol --root <dir containing the task> --watch --fix --interval 300
 ```
+(repeat `--root` for tasks in several places; for `/marble start` that is `runs`). **Only the main session starts
+watchers.** A subagent must not wait on MARBLE work or start a watcher (its notifications reach nobody once it has
+returned): it returns the run directories and their status, and the main session starts the watcher (the plugin's
+SubagentStop hook enforces this once).
 Each pass classifies every task under `runs/` (progressing / paused / stalled / orphaned / gave up / done;
 experiment drivers; leftover processes) and applies fixed remedies: kill a stalled controller so its supervisor
 restarts it, restart an orphaned run under a supervisor (at most twice), restart a dead experiment driver, kill
-processes left in finished runs. It never raises a budget. It **exits 0** when nothing is active any more and
-**exits 3** when a human is needed; that exit is what wakes you. Then:
+processes left in finished runs. It never raises a budget. Exit codes, and what wakes you:
+**0** nothing is active any more · **3** a human is needed · **4** `--max-hours` ran out while tasks are still
+active (they are NOT finished: start a new watcher) · **2** nothing found under the roots (wrong `--root`?) ·
+**1** the patrol itself failed repeatedly (read its output, report it). Then:
 - exit 0: `marble patrol --all`, report each task's outcome (`/marble report`), and say what finished.
 - exit 3: show each *needs human* item with its detail and ask the user what to do; do not guess. A finished
   run marked `failed_setup` (configuration error, or most candidates failed before being measured) is **not a
@@ -143,8 +152,14 @@ end once and tells you to start it). As a second line of defence MARBLE itself w
 run, campaign or experiment when it ends or needs a human (`claude --bg --resume <session>`, once per event;
 `MARBLE_WAKE=fresh|off` before launching changes that). When you are woken that way, inspect and report; do not
 start or approve anything that spends money without the user. One watcher per session is enough;
-`marble patrol` (no `--watch`) is a one-off read-only check. On unattended machines suggest cron as the outside
-watcher: `*/10 * * * * cd <project> && marble patrol --fix >> runs/patrol.log 2>&1`.
+`marble patrol` (no `--watch`) is a one-off read-only check. The session's watcher dies with the session; for work
+that must survive a closed session or a reboot, offer the outside watcher and install it **only with the user's
+OK**: `marble patrol --root <dir> --cron` prints the cron lines (absolute paths, one fixing patrol per root at a
+time), `marble patrol --root <dir> --cron install` adds them.
+
+Any long command you run yourself (an experiment, a calibration, a big eval) goes in a tracked background task too
+(Bash with `run_in_background`); never a foreground call that can outlive the tool's time limit.
+`marble research run` starts the experiment driver and returns at once; watch the experiment directory.
 
 ## status [run]
 

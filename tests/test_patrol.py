@@ -77,7 +77,7 @@ def test_stall_threshold_respects_long_steps(tmp_path):
 
 def test_fix_stalled_orphaned_and_limits(tmp_path, fake_procs, spawned, monkeypatch):
     killed = []
-    monkeypatch.setattr(P, "_kill_tree", lambda pid: killed.append(pid))
+    monkeypatch.setattr(P, "_kill_tree", lambda pid, *a: killed.append(pid))
     stall = make_run(tmp_path / "runs" / "stall", EV, age_s=5 * 3600)
     orphan = make_run(tmp_path / "runs" / "orphan", EV)
     (tmp_path / "runs" / "orphan.resources.yaml").write_text("schema_version: 1\nslots: []\n")

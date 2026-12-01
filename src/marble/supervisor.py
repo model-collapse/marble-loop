@@ -43,6 +43,18 @@ def _kill(p: subprocess.Popen) -> None:
             continue
 
 
+def _last_error(run_dir: Path) -> str:
+    """The last error line of controller.log, so 'gave up' says why (chaos review G1)."""
+    try:
+        lines = (run_dir / "controller.log").read_text(errors="replace").splitlines()[-60:]
+    except OSError:
+        return "(no controller.log)"
+    for l in reversed(lines):
+        if any(w in l for w in ("Error", "Exception", "error:", "Traceback")) and not l.startswith(" "):
+            return l.strip()[:300]
+    return (lines[-1].strip()[:300] if lines else "")
+
+
 def _campaign(run_dir: Path) -> Path | None:
     try:
         c = json.loads((Path(run_dir) / "config.json").read_text()).get("campaign_dir")
@@ -70,16 +82,46 @@ def _wake_on_end(run_dir: Path, gave_up: bool, why: str = "") -> None:
             wake.notify(camp, "campaign finished", f"tree states: {states}" + (f"; tree {run_dir.name}: {bad}" if bad else ""))
         elif gave_up:
             wake.notify(run_dir, "run needs attention", f"the supervisor gave up: {why}")
+        elif wake.owner(run_dir) != run_dir.resolve():   # an experiment cell: the driver reports the experiment end
+            if bad:
+                wake.notify(run_dir, "experiment cell is not a search result", f"{run_dir.name}: {bad}")
         else:
             wake.notify(run_dir, "run finished", f"stop reason: {stop}" + (f"; NOT A SEARCH RESULT: {bad}" if bad else ""))
     except Exception as e:   # waking is best effort; never break the supervisor's exit
         print(f"supervisor: wake failed: {e}")
 
 
-def supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restarts: int = 3,
-              heartbeat_stale_s: float = 120.0, progress_stale_s: float = 3 * 3600.0, poll_s: float = 5.0,
-              env: dict[str, str] | None = None, log: Callable[[str], None] = print) -> int:
+LOCKED = 75      # exit code: another controller/supervisor already drives this run
+
+
+def supervise(run_dir: Path, child_args: list[str] | None = None, **kw) -> int:
+    """Hold the run's supervisor lock (refuse to be a second supervisor), and never die silently: an unexpected
+    error in the supervisor itself is reported and wakes the launching session."""
+    from . import runlock
     run_dir = Path(run_dir).resolve()
+    log = kw.get("log", print)
+    try:
+        runlock.acquire(run_dir, "supervisor")
+    except runlock.RunLocked as e:
+        log(f"supervisor: {e}")
+        return LOCKED
+    try:
+        return _supervise(run_dir, child_args, **kw)
+    except Exception as e:                         # e.g. events.jsonl unwritable, disk full
+        log(f"supervisor: crashed: {type(e).__name__}: {e}")
+        try:
+            from . import wake
+            wake.notify(run_dir, "supervisor crashed", f"{type(e).__name__}: {e}")
+        except Exception as e2:
+            log(f"supervisor: wake failed: {e2}")
+        return 1
+    finally:
+        runlock.release(run_dir, "supervisor")
+
+
+def _supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restarts: int = 3,
+               heartbeat_stale_s: float = 120.0, progress_stale_s: float = 3 * 3600.0, poll_s: float = 5.0,
+               env: dict[str, str] | None = None, log: Callable[[str], None] = print) -> int:
     state = RunState(run_dir)
     incidents = IncidentLog(run_dir, state.event)
     hb, events = run_dir / "heartbeat", run_dir / "events.jsonl"
@@ -98,8 +140,12 @@ def supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restart
         t0, why = time.time(), None
         while True:
             rc = p.poll()
+            if rc == LOCKED:                       # another controller already drives the run: not ours to restart
+                log("supervisor: another controller holds the run; exiting without restarting")
+                state.event("supervisor_done", restarts=restarts, reason="run locked by another controller")
+                return LOCKED
             if rc is not None:
-                why = None if rc == 0 else f"controller exited with code {rc}"
+                why = None if rc == 0 else f"controller exited with code {rc}: {_last_error(run_dir)}"
                 break
             up = time.time() - t0
             hb_age, ev_age = _age(hb), _age(events)
