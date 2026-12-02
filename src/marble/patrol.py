@@ -345,6 +345,9 @@ def patrol(root: Path | Iterable[Path] = Path("runs"), *, fix: bool = False,
                 tasks.append(_guard(lambda: _run_task(d, procs, bool(may_fix), live_runs, log), "run", d, errors))
             for x in find_experiments(r):
                 tasks.append(_guard(lambda: _experiment(x, procs, bool(may_fix), log), "experiment", x, errors))
+            from .job import find_jobs
+            for j in find_jobs(r):
+                tasks.append(_guard(lambda: _job_task(j), "job", j, errors))
             try:
                 tasks += _leftovers(r, live_runs, bool(may_fix), log)
             except Exception as e:
@@ -362,6 +365,14 @@ def patrol(root: Path | Iterable[Path] = Path("runs"), *, fix: bool = False,
                             key=f"{t.state}|{p}|{_epoch(p)}")
             except Exception as e:
                 log(f"patrol: wake failed: {e}")
+    if fix:
+        try:
+            from . import wake
+            for e in wake.retry_pending(roots):
+                log(f"patrol: re-sent wake '{e.get('event')}' (attempt {e.get('attempt')}): "
+                    f"{'delivered' if e.get('delivered') else 'failed'}")
+        except Exception as e:
+            errors.append(f"wake retry: {e}")
     active = [t for t in tasks if t.state in ACTIVE or (t.action and t.kind != "leftover")]
     return {"roots": [str(r) for r in roots], "time": time.time(), "tasks": [asdict(t) for t in tasks],
             "active": len(active), "needs_human": [asdict(t) for t in tasks if t.needs_human],
@@ -445,6 +456,10 @@ def _run_task(d: Path, procs: list[dict], fix: bool, live_runs: set[str], log) -
         t.needs_human, t.detail = True, s.get("why", "")
     elif s["state"] == "done":
         t.detail = s["stop_reason"] or ""
+    from .wake import owner
+    und = owner(d) / "wake_undelivered.json"
+    if und.exists() and not t.needs_human:
+        t.needs_human, t.detail = True, t.detail + f"; the session could not be woken: {und}"
     if t.action:
         IncidentLog(d).add(Incident("patrol", None, f"{t.state}: {t.detail}", action=t.action))
         log(f"patrol: {d.name}: {t.state} -> {t.action}")
@@ -501,11 +516,26 @@ def _experiment(x: Path, procs: list[dict], fix: bool, log) -> Task:
     return t
 
 
+def _job_task(j: Path) -> Task:
+    from .job import state, tail_log
+    s = state(j)
+    st = {"running": "running", "starting": "running", "finished": "done", "failed": "failed",
+          "vanished": "vanished"}[s["state"]]
+    t = Task("job", str(j), st)
+    if st == "failed":
+        t.needs_human, t.detail = True, f"exited with code {s.get('rc')}: {tail_log(j, 3)[-300:]}"
+    elif st == "vanished":
+        t.needs_human, t.detail = True, "the job runner died without recording an exit (killed, OOM, reboot)"
+    elif st == "done":
+        t.detail = "exit code 0"
+    return t
+
+
 def _activity_mtime(path: Path) -> float:
     """Newest activity of a task: events of a run, or of any of an experiment's cells and logs."""
     path = Path(path)
     cands = [path / "events.jsonl", path / "driver.log", path / "patrol.log", path / "results.json",
-             path / "cells.jsonl"]
+             path / "cells.jsonl", path / "exit.json", path / "job.log"]
     if (path / "runs").is_dir():
         cands += list((path / "runs").glob("*/events.jsonl"))
     ts = [c.stat().st_mtime for c in cands if c.exists()]

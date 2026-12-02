@@ -74,6 +74,12 @@ class Workspace:
         self.git("config", "core.autocrlf", "false")
         files = list_repo_files(baseline)
         for rel in files:
+            try:
+                rel.encode("utf-8")
+            except UnicodeEncodeError:
+                raise WorkspaceError(f"file name is not valid UTF-8: {rel.encode('utf-8', 'surrogateescape')!r}; "
+                                     "rename it in the benchmark snapshot") from None
+        for rel in files:
             dst = self.repo / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(Path(baseline) / rel, dst)
@@ -191,6 +197,14 @@ def roundtrip_check(spec) -> tuple[list[str], list[str]]:
 
     from .cleanroom import diff_candidate
     errors, warnings = [], []
+    for dirpath, dirnames, filenames in os.walk(spec.repo):     # symlinks are dereferenced by the clean room but
+        for n in dirnames + filenames:                         # skipped by the manifest: a protected link fails later
+            p = Path(dirpath) / n
+            if p.is_symlink():
+                rel = p.relative_to(spec.repo).as_posix()
+                if match_any(rel, spec.protected) or match_any(rel, spec.editable):
+                    errors.append(f"{rel} is a symlink under a protected/editable path: snapshot symlinks are not "
+                                  "supported there; replace it with the file itself")
     with tempfile.TemporaryDirectory(prefix="marble-roundtrip-") as tmp:
         ws = Workspace(Path(tmp) / "run")
         try:

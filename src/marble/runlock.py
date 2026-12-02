@@ -26,7 +26,7 @@ from pathlib import Path
 
 import psutil
 
-ROLES = ("controller", "supervisor", "driver")   # driver: a `marble experiment run` on its output dir
+ROLES = ("controller", "supervisor", "driver", "job")   # driver: a `marble experiment run` on its output dir
 _HELD: dict[str, int] = {}          # path -> fd held by this process
 
 

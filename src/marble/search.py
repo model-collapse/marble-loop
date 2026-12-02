@@ -485,7 +485,18 @@ class Controller:
         self.log(f"\nStopped: {stop}")
         best = self.state.best()
         self.write_report(stop)
+        self._wake_if_orphaned(stop)
         return best
+
+    def _wake_if_orphaned(self, stop: str | None) -> None:
+        """The supervisor normally wakes the session when the run ends. If it died (OOM, SIGKILL) while this
+        controller kept going, nobody would: then the controller does it itself."""
+        from . import runlock, wake
+        if (self.dir / "supervisor.lock").exists() and not runlock.holder(self.dir, "supervisor"):
+            try:
+                wake.notify(self.dir, "run finished (its supervisor had died)", f"stop reason: {stop}")
+            except Exception as e:
+                self.log(f"wake failed: {e}")
 
     def _config_error(self) -> str | None:
         """Systematic failures that point at the benchmark/workspace, not the search (cases/2026-12-01-...):
@@ -535,6 +546,26 @@ class Controller:
                             f"({trail[0].eval_status}): {(trail[0].error or '')[:300]} — check the benchmark's "
                             "environment (missing dependency, cache, path); if it is a real search outcome, resume")
             nodes = self.state.nodes()
+            # (c) candidates that never reach evaluation for the same reason (agent failing twice, workspace errors,
+            #     every edit reverted as non-editable): systematic, not search outcomes (re-review V4)
+            reverted = {e.get("node") for e in self.state.events() if e.get("type") == "reverted_non_editable"}
+            done = [n for n in nodes if n.kind != "root" and n.finished]
+            un = []
+            for n in reversed(done):
+                if n.eval_status is not None:
+                    break
+                if n.status == "aborted" and not (n.error or "").startswith(("interrupted", "budget")):
+                    un.append(insp.failure_signature(n.error, ""))
+                elif n.status == "no_change" and n.id in reverted:
+                    un.append("reverted-non-editable")
+                else:
+                    break
+            if len(un) >= k2 and len(set(un[:k2])) == 1:
+                last = done[-1]
+                why = ("every change was outside the editable files and was reverted (check the editable globs)"
+                       if un[0] == "reverted-non-editable" else (last.error or "")[:300])
+                return (f"config error (suspected): {k2} candidates in a row were not measured for the same reason: "
+                        f"{why}")
             sus = report.insensitive_eval(nodes)
             if sus:
                 if nodes[0].score_std:   # noisy benchmark: bit-identical scores cannot be real measurements

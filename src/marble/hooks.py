@@ -180,8 +180,10 @@ def session_start() -> int:
     except json.JSONDecodeError:
         pass
     runs = _alive_runs(_runs_root())
+    note = _plugin_version_note()
     if not runs:
-        print(json.dumps({}))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": note}}
+                         if note else {}))
         return 0
     def recent(d: Path) -> float:
         ev = d / "events.jsonl"
@@ -197,7 +199,7 @@ def session_start() -> int:
                      + (f", last stop: {s['last_stop']}" if not s["alive"] and s["last_stop"] else ""))
     more = f"\n(and {len(ordered) - 8} older run(s))" if len(ordered) > 8 else ""
     ctx = ("MARBLE runs in " + str(_runs_root()) + " at session start (may be stale; use the marble MCP tools "
-           "for current state):\n" + "\n".join(lines) + more)
+           "for current state):\n" + "\n".join(lines) + more + (f"\n{note}" if note else ""))
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
     return 0
 
@@ -244,7 +246,7 @@ def guard_runs() -> int:
 
 def _lock_held(d: Path) -> bool:
     from . import runlock
-    return any(runlock.holder(d, r) for r in ("controller", "supervisor", "driver") if (d / f"{r}.lock").exists())
+    return any(runlock.holder(d, r) for r in ("controller", "supervisor", "driver", "job") if (d / f"{r}.lock").exists())
 
 
 def live_tasks(payload: dict) -> tuple[list[str], Path]:
@@ -268,7 +270,7 @@ def live_tasks(payload: dict) -> tuple[list[str], Path]:
         pass
     if root.exists():
         for lock in list(root.glob("*/*.lock")) + list(root.glob("*/*/*.lock")) + list(root.glob("*/*/*/*.lock")):
-            if lock.stem in ("controller", "supervisor", "driver") and _lock_held(lock.parent):
+            if lock.stem in ("controller", "supervisor", "driver", "job") and _lock_held(lock.parent):
                 live.add(str(lock.parent))
     try:
         from .patrol import marble_processes
@@ -358,10 +360,62 @@ def subagent_stop_check() -> int:
     return 0
 
 
+_MARBLE_LAUNCH = re.compile(r"\bmarble(\.cli)?\s+(run\s+(start|supervise|resume)|experiment\s+run|campaign\s+start|"
+                           r"job\s+start|research\s+run|patrol)\b")
+
+
+def guard_detach() -> int:
+    """PreToolUse on Bash in interactive sessions and subagents (plugin hook): refuse detached launches whose end
+    nobody would see (stall-incident-report.md). MARBLE's own launches are allowed (they are supervised and wake
+    the session). Escape hatch: `# marble: detached-ok` in the command, or MARBLE_GUARD_DETACH=off."""
+    try:
+        payload = json.load(sys.stdin)
+    except json.JSONDecodeError:
+        return 0
+    if payload.get("tool_name") != "Bash" or os.environ.get("MARBLE_GUARD_DETACH") == "off":
+        return 0
+    ti = payload.get("tool_input") or {}
+    cmd = ti.get("command") or ""
+    if "marble: detached-ok" in cmd or _MARBLE_LAUNCH.search(cmd):
+        return 0
+    how = ("use `marble job start --name <name> -- <command>` (records the exit code and log, wakes the main "
+           "session when it ends, watched by `marble patrol`)")
+    if ti.get("run_in_background") and payload.get("agent_id"):
+        print("MARBLE: a subagent's background task notifies only this subagent, which will be idle by then, so "
+              f"nobody would see the job end. Run it in the foreground with a timeout if it is short; otherwise {how}, "
+              "and return its directory to the main session.", file=sys.stderr)
+        return 2
+    found = _detaches(cmd)
+    if found:
+        print(f"MARBLE: detached launch ({found!r}) blocked: the job would outlive this turn and nobody would be told "
+              "when it finishes or crashes. For a job this session waits on, use the Bash tool's run_in_background "
+              f"(tracked: you are notified). For a long job, {how}. If a detached process is really intended, add "
+              "`# marble: detached-ok` to the command.", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _plugin_version_note() -> str:
+    root = os.environ.get("CLAUDE_PLUGIN_ROOT")
+    if not root:
+        return ""
+    try:
+        installed = json.loads((Path(root) / ".claude-plugin" / "plugin.json").read_text()).get("version", "0")
+    except (OSError, json.JSONDecodeError):
+        return ""
+    from . import PLUGIN_VERSION
+    v = lambda s: tuple(int(x) for x in re.findall(r"\d+", s)[:3])
+    if v(installed) < v(PLUGIN_VERSION):
+        return (f"⚠ The installed MARBLE plugin is {installed}, older than the marble package's {PLUGIN_VERSION}: "
+                "safety hooks may be missing. Tell the user to run `claude plugin update marble@marble-loop` "
+                "and restart the session.")
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     cmds = {"guard": guard, "session-start": session_start, "guard-runs": guard_runs, "stop-check": stop_check,
-            "subagent-stop-check": subagent_stop_check}
+            "subagent-stop-check": subagent_stop_check, "guard-detach": guard_detach}
     if argv[:1] and argv[0] in cmds:
         return cmds[argv[0]]()
     print(f"usage: python -m marble.hooks {{{'|'.join(cmds)}}}", file=sys.stderr)

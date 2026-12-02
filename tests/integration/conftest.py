@@ -25,7 +25,9 @@ if _sf and os.path.exists(_sf):
     _t.sleep(float(open(_sf).read().strip() or 0))
 _ff = os.environ.get("MARBLE_TEST_FAIL_FILE")
 if _ff and os.path.exists(_ff):
-    sys.exit(3)
+    _only = open(_ff).read().strip()           # empty/"1": fail everywhere; a slot name: fail only on that slot
+    if _only in ("", "1") or _only == os.environ.get("MARBLE_SLOT"):
+        sys.exit(3)
 '''
 
 FAKE_CLAUDE = '''#!{py}

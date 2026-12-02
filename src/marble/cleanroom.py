@@ -177,6 +177,13 @@ def prepare_cleanroom(
     `manifest` is the trusted protected-file manifest (e.g. recorded at run start). If omitted it is
     computed from the pristine repo now.
     """
+    if manifest is not None:
+        now = protected_manifest(spec)
+        if now != manifest:       # the benchmark itself changed under the run (e.g. `bench init --force` mid-run)
+            changed = sorted(k for k in set(now) | set(manifest) if now.get(k) != manifest.get(k))
+            raise IntegrityError(f"benchmark snapshot changed since the run started: protected files {changed[:10]} "
+                                 "differ from the run's trusted manifest (the benchmark was re-initialised or edited "
+                                 "during the run). Not the agent's doing: start a new run on the new benchmark")
     manifest = manifest if manifest is not None else protected_manifest(spec)
     diff = check_candidate(spec, candidate) if candidate is not None else CandidateDiff()
 

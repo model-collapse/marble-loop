@@ -119,3 +119,15 @@ file is still caught.
 
 - `../../stall-incident-report.md` — earlier subagent/background-job stalls in the same project
   (async hand-offs without a bound wake-up).
+
+## Status (2026-12-02)
+
+Fixed: 646de19 (faithful run repo, round-trip validation, config-error stop, not-a-result banner, patrol,
+wake) and c6dee05 (review hardening). Re-reviewed on 2026-12-02 with real processes: every link of the chain is
+closed; the re-review also fixed a double wake when campaign trees end together, immediate wakes for a failing
+tree while others still run, and retries of undelivered wakes.
+
+Note: `repro.sh` builds its own run repo with `git add -A`, i.e. it reproduces the *old* mechanism, not current
+MARBLE. The regression tests that exercise MARBLE's real code paths are
+`tests/integration/test_original_cases.py` (end-to-end run, Python-API campaign) and
+`tests/test_case_ignored_protected.py`.

@@ -250,6 +250,8 @@ def cmd_run_start(args) -> int:
     ctl = Controller(out, launcher or _launcher(args), cfg)
     if args.supervise:
         return _supervise(out, args)
+    from . import wake
+    wake.record(out)      # unsupervised too: the Stop hook and the registry must see it (review 2026-12-02)
     best = ctl.run()
     print(f"\nbest: node #{best.id} {ctl.spec.score.key}={best.score if best.score is None else format(best.score, '.6g')}; report: {out / 'report.md'}")
     return 0
@@ -661,6 +663,29 @@ def _patrol_cron(roots: list[Path], install: bool) -> int:
     return r.returncode
 
 
+def cmd_job_start(args) -> int:
+    from . import job
+    cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+    d = job.start(cmd, name=args.name, root=Path(args.root))
+    print(f"job started: {d}\n  log: {d / 'job.log'}\n  the session that started it is woken when it ends; "
+          f"watch it with `marble patrol --root {Path(args.root).resolve()} --watch --fix`")
+    return 0
+
+
+def cmd_job_exec(args) -> int:
+    from . import job
+    return job.execute(Path(args.dir))
+
+
+def cmd_job_status(args) -> int:
+    from . import job
+    dirs = [Path(args.dir)] if args.dir else job.find_jobs(Path(args.root))
+    for d in dirs:
+        s = job.state(d)
+        print(f"{d.name:44} {s['state']:9}" + (f" rc={s['rc']}" if "rc" in s else ""))
+    return 0
+
+
 def cmd_run_status(args) -> int:
     from .runstate import RunState
 
@@ -675,7 +700,7 @@ def cmd_run_status(args) -> int:
     print(f"cost ${st.total_cost():.2f} / ${cfg.budget_usd:.2f}   nodes {len(nodes)}   lessons {len(st.lessons())}"
           f"   incidents {len(incs)}")
     if best:
-        print(f"best: node #{best.id} score {best.score if best.score is None else format(best.score, ".6g")}")
+        print(f"best: node #{best.id} score {best.score if best.score is None else format(best.score, '.6g')}")
     for n in nodes[-args.last:]:
         s = f"{n.score:.6g}" if n.score is not None else "-"
         print(f"  #{n.id:<3} parent {str(n.parent):<4} {n.kind:<8} {n.status:<10} {n.eval_status or '-':<14} "
@@ -754,7 +779,8 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.set_defaults(func=lambda a: __import__("marble.mcp_server", fromlist=["serve"]).serve(Path(a.runs_root)))
 
     hk = sub.add_parser("hook", help="Claude Code hook handlers (used by the plugin)")
-    hk.add_argument("name", choices=["session-start", "guard-runs", "guard", "stop-check", "subagent-stop-check"])
+    hk.add_argument("name", choices=["session-start", "guard-runs", "guard", "stop-check", "subagent-stop-check",
+                                     "guard-detach"])
     hk.set_defaults(func=lambda a: __import__("marble.hooks", fromlist=["main"]).main([a.name]))
 
     rpl = sub.add_parser("replay", help="record/replay agent behaviour for deterministic tests").add_subparsers(
@@ -800,6 +826,21 @@ def build_parser() -> argparse.ArgumentParser:
     erp = ex.add_parser("report", help="aggregate results of an experiment directory")
     erp.add_argument("out")
     erp.set_defaults(func=cmd_experiment_report)
+
+    jb = sub.add_parser("job", help="tracked long jobs: exit code + log recorded, the session is woken at the end"
+                        ).add_subparsers(dest="job_cmd", required=True)
+    js = jb.add_parser("start", help="start a command as a tracked job and return at once")
+    js.add_argument("--name")
+    js.add_argument("--root", default="runs")
+    js.add_argument("cmd", nargs=argparse.REMAINDER, help="-- <command> [args...]")
+    js.set_defaults(func=cmd_job_start)
+    jx = jb.add_parser("_exec")
+    jx.add_argument("dir")
+    jx.set_defaults(func=cmd_job_exec)
+    jt = jb.add_parser("status")
+    jt.add_argument("dir", nargs="?")
+    jt.add_argument("--root", default="runs")
+    jt.set_defaults(func=cmd_job_status)
 
     pt = sub.add_parser("patrol", help="watch all MARBLE tasks from outside and unblock stalls")
     pt.add_argument("--root", action="append", help="directory to watch (repeatable; default runs)")

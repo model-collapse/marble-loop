@@ -158,7 +158,16 @@ OK**: `marble patrol --root <dir> --cron` prints the cron lines (absolute paths,
 time), `marble patrol --root <dir> --cron install` adds them.
 
 Any long command you run yourself (an experiment, a calibration, a big eval) goes in a tracked background task too
-(Bash with `run_in_background`); never a foreground call that can outlive the tool's time limit.
+(Bash with `run_in_background`); never a foreground call that can outlive the tool's time limit. For long jobs that
+are not MARBLE runs (training, evaluation, labeling, smoke tests), in this session **and especially in subagents**,
+use `marble job start --name <name> -- <command>`: it records the exit code and the log, wakes the session that
+started it when the job ends (success or failure), and `marble patrol` reports failed or vanished jobs. The plugin
+blocks detached launches (`nohup`, `setsid`, a trailing `&`) outside MARBLE's own commands; add
+`# marble: detached-ok` to a command only when a detached process is really intended. Commit work you depend on
+before you wait for anything.
+
+If the session-start context says the installed MARBLE plugin is older than the package, tell the user to run
+`claude plugin update marble@marble-loop` and restart: the safety hooks may be missing until then.
 `marble research run` starts the experiment driver and returns at once; watch the experiment directory.
 
 ## status [run]

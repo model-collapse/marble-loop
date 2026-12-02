@@ -33,6 +33,20 @@ def _repo_files(repo: Path) -> list[str]:
     return list_repo_files(repo)
 
 
+def _dropped(repo: Path) -> list[str]:
+    """What the snapshot leaves out, so nobody is surprised later: symlinks and git submodules."""
+    out = []
+    links = [p.relative_to(repo).as_posix() for p in repo.rglob("*") if p.is_symlink() and ".git" not in p.parts]
+    if links:
+        out.append(f"{len(links)} symlink(s) not copied into the snapshot, e.g. {', '.join(links[:3])}")
+    if (repo / ".git").exists():
+        r = subprocess.run(["git", "ls-files", "-s"], cwd=repo, capture_output=True, text=True)
+        subs = [l.split("\t", 1)[1] for l in r.stdout.splitlines() if l.startswith("160000")]
+        if subs:
+            out.append(f"{len(subs)} git submodule(s) not copied into the snapshot: {', '.join(subs[:3])}")
+    return out
+
+
 def _slug(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "-", s).strip("-").lower()[:60] or "benchmark"
 
@@ -60,6 +74,7 @@ def scaffold(repo: Path, out: Path, *, goal: str, eval_cmd: str, direction: str,
     files = _repo_files(repo)
     if not files:
         raise SpecError(f"no files found in {repo}")
+    dropped = _dropped(repo)
     size_mb = sum((repo / f).stat().st_size for f in files) / 2**20
     if size_mb > max_mb:
         raise SpecError(f"repo snapshot would be {size_mb:.0f} MB (> {max_mb:.0f} MB); move large data out of the repo "
@@ -110,4 +125,4 @@ def scaffold(repo: Path, out: Path, *, goal: str, eval_cmd: str, direction: str,
     rt_err, rt_warn = roundtrip_check(spec_obj)   # candidates must receive the snapshot byte for byte
     if rt_err:
         raise SpecError("candidates would not receive the snapshot faithfully: " + "; ".join(rt_err[:5]))
-    return out, warnings + rt_warn + ([f"snapshot: {len(files)} files, {size_mb:.1f} MB"])
+    return out, warnings + rt_warn + dropped + ([f"snapshot: {len(files)} files, {size_mb:.1f} MB"])

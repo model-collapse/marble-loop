@@ -150,7 +150,8 @@ def not_a_result(stop: str | None, nodes) -> str | None:
     unmeasured, att, counts = failure_share(nodes)
     measured = att - unmeasured
     if stop and stop.startswith("config error"):
-        return f"the run stopped on a configuration error; {measured}/{att} candidates were measured ({counts})"
+        return (f"the run stopped on a configuration error ({stop[:260]}); {measured}/{att} candidates were measured"
+                + (f" ({counts})" if counts else ""))
     if att >= 1 and measured == 0:
         return f"none of the {att} candidates was measured ({counts}); check the benchmark setup"
     if att >= 3 and measured / att < 0.4:

@@ -826,6 +826,30 @@ with the session closed and no cron; evaluations whose result depends on externa
 shadowing the probe does not exercise; locks on network filesystems. Mitigations: the opt-in cron watcher, and
 the lead session checking ground truth (processes, GPU use, logs, git status) instead of trusting reports.
 
+### 12.12 Re-review of the two incidents (2026-12-02)
+
+Two fresh reviewers re-checked each incident step by step against `main`:
+- **Case 2 (gitignored protected files): would not recur.** Every link verified with real processes (incl. a 2-tree
+  campaign via the Python API). Fixed during the re-review: a campaign woke its session twice when trees ended
+  together (lock + campaign-level key); a tree failing while others still run now wakes at once ("campaign tree
+  needs attention") and the final message names each tree's reason; undelivered wakes are retried inline and by
+  every fixing patrol pass, and an undelivered one makes the task needs_human; a snapshot changed mid-run is named
+  as such; repeated unmeasured nodes (agent failing twice, all edits reverted) stop the run early; non-UTF-8 names,
+  symlinks under protected paths and dropped symlinks/submodules are reported at validate / bench init.
+- **Stall report: would have recurred on this machine** for two reasons outside the logic: the installed plugin
+  was still 0.5.0 (no Stop/SubagentStop hooks), and a 3.12-only f-string had broken the installed `marble` (Python
+  3.11) so every hook failed. Fixed: the f-string; `tests/test_python_compat.py` compiles and runs the CLI and hooks
+  on Python 3.10/3.11; the SessionStart hook warns when the plugin is older than the package (PLUGIN_VERSION).
+  The incident's jobs were mostly *not* MARBLE runs; new: `marble job start -- <cmd>` (tracked job: lock, exit code,
+  log, wake on end, patrol states failed/vanished) and a plugin PreToolUse Bash hook that blocks detached launches
+  in interactive sessions and subagents (MARBLE's own launches allowed; `# marble: detached-ok` escape;
+  MARBLE_GUARD_DETACH=off) and redirects a subagent's `run_in_background`. Also: unsupervised `run start` is
+  registered (Stop hook sees it); a controller whose supervisor died wakes the session itself; the wake message
+  says it may be a background copy of an open conversation; the `claude` CLI is checked for `--bg/--resume`.
+- Still not removable by code: a model ignoring the hooks' single block or the skill; jobs launched in ways no hook
+  sees (e.g. scripts the agent writes and runs that detach internally are reaped only for MARBLE workers); wake
+  delivery into an open session (a background copy) or after a reboot with no cron.
+
 ### 12.8 Backlog (deferred, in priority order)
 
 1. **Held-out confirmation of new bests** (found 2026-11-30, ablation-paradigm integrity check): new bests

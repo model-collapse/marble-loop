@@ -26,6 +26,7 @@ def test_failed_wake_is_retried_then_reported_and_key_is_stable(h, monkeypatch):
     (run / "events.jsonl").write_text(json.dumps({"t": 1, "type": "node_created", "node": 2}) + "\n")
     wake.record(run)
     monkeypatch.setattr(wake, "BACKOFF_S", (0, 0, 0))
+    monkeypatch.setattr(wake, "INLINE_BACKOFF_S", ())
     h.claude_rc.write_text("1")
     e1 = wake.notify(run, "needs human: stalled", "no event for 50 min")
     assert e1 and not e1["delivered"]
@@ -48,6 +49,7 @@ def test_wake_gives_up_loudly_after_max_attempts(h, monkeypatch, capsys):
     run.mkdir()
     wake.record(run)
     monkeypatch.setattr(wake, "BACKOFF_S", (0, 0, 0))
+    monkeypatch.setattr(wake, "INLINE_BACKOFF_S", ())
     h.claude_rc.write_text("1")
     for _ in range(wake.MAX_ATTEMPTS + 2):
         wake.notify(run, "run finished", "x")
@@ -148,3 +150,63 @@ def test_research_run_returns_at_once_and_status_is_reconciled(h, monkeypatch):
            timeout=240, what="experiment end")
     st = h.run("research", "status", str(rd)).stdout
     assert "e1: pre-registered, ran" in st
+
+
+def test_a_failed_wake_is_resent_by_the_patrol_and_undelivered_ones_need_a_human(h, monkeypatch):
+    """Re-review V1: the supervisor's single wake failed and nothing ever retried it."""
+    for k, v in h.env().items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(wake, "BACKOFF_S", (0, 0, 0))
+    monkeypatch.setattr(wake, "INLINE_BACKOFF_S", ())
+    run = h.runs / "r"
+    p = h.start("run", "start", str(h.bench), "--out", str(run), "--max-iters", "1", "--budget-usd", "2",
+                MARBLE_WAKE="off")
+    assert p.wait(timeout=120) == 0
+    wake.record(run)
+    h.claude_rc.write_text("1")
+    assert not wake.notify(run, "run finished", "x")["delivered"]          # e.g. claude unreachable at exit
+    h.claude_rc.write_text("0")
+    from marble import patrol as P
+    P.patrol(h.runs, fix=True)
+    sent = json.loads((run / "wake.json").read_text())
+    assert [s["delivered"] for s in sent] == [False, True]
+    run2 = h.runs / "r2"
+    import shutil
+    shutil.copytree(run, run2)
+    (run2 / "wake.json").unlink()
+    h.claude_rc.write_text("1")
+    for _ in range(wake.MAX_ATTEMPTS):
+        wake.notify(run2, "run finished", "y")
+    assert (run2 / "wake_undelivered.json").exists()
+    t = next(t for t in P.patrol(h.runs)["tasks"] if Path(t["path"]).name == "r2")
+    assert t["needs_human"] and "could not be woken" in t["detail"]
+
+
+def test_campaign_tree_that_fails_wakes_before_the_others_end(h):
+    """Re-review V2: one tree stopped on a config error while the other ran on; nobody was told until the end."""
+    h.fail_file.write_text("c0")                  # only the tree on slot c0 fails its baseline
+    h.sleep_file.write_text("4")
+    script = h.tmp / "launch.py"
+    script.write_text(f"""
+from pathlib import Path
+from marble import campaign
+from marble.runstate import RunConfig
+base = RunConfig(benchmark={str(h.bench)!r}, budget_usd=4.0, max_iterations=3)
+slots = [{{"name": "c0", "launcher": "local", "gpus": [], "cpus": 1}},
+         {{"name": "c1", "launcher": "local", "gpus": [], "cpus": 1}}]
+campaign.create(Path({str(h.bench)!r}), Path({str(h.runs / "camp")!r}), trees=2, base=base, slots=slots)
+campaign.start(Path({str(h.runs / "camp")!r}))
+""")
+    import subprocess
+    import sys
+    assert subprocess.run([sys.executable, str(script)], cwd=h.tmp, env=h.env(), timeout=60).returncode == 0
+    camp = h.runs / "camp"
+    t0, t1 = camp / "trees" / "t0", camp / "trees" / "t1"
+    msgs = h.wait(lambda: [c[-1] for c in h.claude_calls() if "campaign tree needs attention" in c[-1]],
+                  timeout=120, what="early tree wake")
+    assert "t0" in msgs[0] and "baseline evaluation failed" in msgs[0]
+    assert h.holder(t1, "supervisor"), "the healthy tree should still be running when the session is woken"
+    h.sleep_file.write_text("0")
+    h.wait(lambda: "run_stopped" in h.types(t1) and not h.holder(t1, "supervisor"), timeout=240, what="t1 end")
+    fin = [c[-1] for c in h.claude_calls() if "campaign finished" in c[-1]]
+    assert len(fin) == 1 and "tree t0 is NOT a search result" in fin[0]

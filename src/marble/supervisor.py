@@ -77,9 +77,26 @@ def _wake_on_end(run_dir: Path, gave_up: bool, why: str = "") -> None:
             from .patrol import marble_processes, run_state
             procs = [p for p in marble_processes() if p["pid"] != os.getpid()]
             states = {d.name: run_state(d.resolve(), procs)["state"] for d in tree_dirs(camp)}
-            if any(s in ("progressing", "restarting", "stalled", "paused") for s in states.values()):
+            running = [n for n, s in states.items() if s in ("progressing", "restarting", "stalled", "paused")]
+            if running:
+                if bad:      # do not leave a tree's slot idle until the slowest sibling ends (re-review V2)
+                    stops_t = sum(1 for e in st.events() if e["type"] == "run_stopped")
+                    wake.notify(camp, "campaign tree needs attention",
+                                f"tree {run_dir.name} stopped and is NOT a search result: {bad}. Still running: "
+                                f"{', '.join(running)}.", key=f"tree|{run_dir.resolve()}|{stops_t}")
                 return
-            wake.notify(camp, "campaign finished", f"tree states: {states}" + (f"; tree {run_dir.name}: {bad}" if bad else ""))
+            whys = {}
+            from .report import not_a_result as _nar
+            for d in tree_dirs(camp):
+                stt = RunState(d.resolve())
+                r = _nar(next((e.get("reason") for e in reversed(stt.events()) if e["type"] == "run_stopped"), None),
+                         stt.nodes())
+                if r:
+                    whys[d.name] = r
+            stops = sum(1 for d in tree_dirs(camp) for e in RunState(d.resolve()).events() if e["type"] == "run_stopped")
+            wake.notify(camp, "campaign finished", f"tree states: {states}" + "".join(
+                            f"; tree {n} is NOT a search result: {w}" for n, w in whys.items()),
+                        key=f"campaign finished|{Path(camp).resolve()}|{stops}")   # same key from every tree
         elif gave_up:
             wake.notify(run_dir, "run needs attention", f"the supervisor gave up: {why}")
         elif wake.owner(run_dir) != run_dir.resolve():   # an experiment cell: the driver reports the experiment end
