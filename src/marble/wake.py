@@ -72,8 +72,9 @@ def record(d: Path) -> dict | None:
         register_task(d, kind, None)
         return None
     mode = os.environ.get("MARBLE_WAKE", "resume")
+    prog = os.environ.get("MARBLE_WAKE_PROGRESS", "off")
     rec = {"session_id": sid, "cwd": os.getcwd(), "mode": mode if mode in MODES else "resume",
-           "recorded": time.time()}
+           "progress": prog if prog in ("fresh", "resume", "off") else "off", "recorded": time.time()}
     d.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(rec, indent=2))
     register_task(d, kind, sid)
@@ -132,7 +133,7 @@ def epoch(d: Path) -> int:
 
 
 def notify(d: Path, event: str, detail: str = "", *, key: str | None = None, claude: str | None = None,
-           inline_retries: bool = True) -> dict | None:
+           inline_retries: bool = True, mode: str | None = None) -> dict | None:
     """Wake the recorded session for this event. Delivered once (claude exit 0); failures are retried up to
     MAX_ATTEMPTS times with backoff, then recorded as undelivered (and said loudly). The dedup key is the event plus
     the task's progress epoch (not the free-text detail), so a repeat of the same failure after new activity wakes
@@ -144,6 +145,8 @@ def notify(d: Path, event: str, detail: str = "", *, key: str | None = None, cla
     rec = json.loads(p.read_text())
     if rec.get("mode") == "off" or os.environ.get("MARBLE_WAKE") == "off":
         return None
+    if mode:                                          # e.g. progress digests: a fresh session, not a resumed one
+        rec = {**rec, "mode": mode}
     if os.environ.get("MARBLE_FAKE_AGENT") and not os.environ.get("MARBLE_CLAUDE") and not claude:
         return None                    # scripted/replayed runs never wake a real session
     k = hashlib.sha256((key or f"{event}|{Path(d).resolve()}|{epoch(d)}").encode()).hexdigest()[:16]

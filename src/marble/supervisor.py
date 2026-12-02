@@ -155,6 +155,7 @@ def _supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restar
         state.event("supervisor_start", pid=p.pid, restart=restarts)
         log(f"supervisor: controller pid {p.pid} (restart {restarts}/{max_restarts})")
         t0, why = time.time(), None
+        last_progress = time.time()
         while True:
             rc = p.poll()
             if rc == LOCKED:                       # another controller already drives the run: not ours to restart
@@ -165,6 +166,13 @@ def _supervise(run_dir: Path, child_args: list[str] | None = None, *, max_restar
                 why = None if rc == 0 else f"controller exited with code {rc}: {_last_error(run_dir)}"
                 break
             up = time.time() - t0
+            if time.time() - last_progress > float(os.environ.get("MARBLE_PROGRESS_POLL_S", 60)):   # issue #1
+                last_progress = time.time()
+                try:
+                    from .progress import maybe_wake_out_of_session
+                    maybe_wake_out_of_session(run_dir)
+                except Exception as e:
+                    log(f"supervisor: progress wake failed: {e}")
             hb_age, ev_age = _age(hb), _age(events)
             if up > heartbeat_stale_s and (hb_age is None or hb_age > heartbeat_stale_s):
                 why = f"heartbeat stale ({hb_age if hb_age is None else round(hb_age)} s)"

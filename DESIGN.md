@@ -850,6 +850,19 @@ Two fresh reviewers re-checked each incident step by step against `main`:
   sees (e.g. scripts the agent writes and runs that detach internally are reaped only for MARBLE workers); wake
   delivery into an open session (a background copy) or after a reboot with no cron.
 
+### 12.13 Progress wake-ups (GitHub issue #1, 2026-12-02)
+
+End states were reliable, but healthy progress was silent until the end (a 4-tree campaign found +4-6 % in 2-3 h;
+the session heard nothing). `marble/progress.py` derives progress events from each run's files — first measured
+candidate, new best, confirmed best, 50/90 % of $ or wall clock, 3 failed candidates in a row, a run stopping while
+others continue, optional heartbeat — reported once each (`progress_reported.json`). `marble patrol --watch` exits
+**5** with a coalesced digest (urgent events at once; bests/budget at most every `--min-interval`, default 15 min;
+default `--wake-on first,best,degrading,stopped`, no heartbeat); the skill posts a 3-5 line update and re-arms.
+Out-of-session progress wakes are opt-in (`MARBLE_WAKE_PROGRESS=fresh` at launch): the supervisor wakes a FRESH
+background session (end states keep resuming), at most hourly per owner, only for first/confirmed/degrading, and
+only while no watcher covers the run. `marble status --line` gives a zero-cost one-liner for Claude Code's
+statusLine. Tests: tests/integration/test_progress.py.
+
 ### 12.8 Backlog (deferred, in priority order)
 
 1. **Held-out confirmation of new bests** (found 2026-11-30, ablation-paradigm integrity check): new bests

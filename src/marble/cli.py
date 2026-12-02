@@ -623,8 +623,11 @@ def cmd_patrol(args) -> int:
         return _patrol_cron(roots, install=args.cron == "install")
     log = lambda s: print(s, file=sys.stderr, flush=True)
     if args.watch:
+        from . import progress as PG
+        kinds, hb = PG.parse_wake_on(args.wake_on)
         return P.watch(roots, interval_s=args.interval, fix=args.fix, max_hours=args.max_hours,
-                       out=lambda s: print(s, flush=True))
+                       out=lambda s: print(s, flush=True), wake_on=kinds, heartbeat_s=hb,
+                       min_interval_s=PG._dur(args.min_interval))
     res = P.patrol(roots, fix=args.fix, log=log)
     if args.json:
         print(json.dumps(res, indent=1, default=str))
@@ -683,6 +686,38 @@ def cmd_job_status(args) -> int:
     for d in dirs:
         s = job.state(d)
         print(f"{d.name:44} {s['state']:9}" + (f" rc={s['rc']}" if "rc" in s else ""))
+    return 0
+
+
+def cmd_status_line(args) -> int:
+    """One line for Claude Code's statusLine (no agent is woken): live MARBLE tasks, best vs baseline, spend."""
+    from . import progress as PG
+    from . import runlock
+    from .patrol import find_runs
+    roots = [Path(r) for r in (args.root or ["runs"])]
+    parts = []
+    for r in roots:
+        if not r.exists():
+            continue
+        groups: dict[str, list] = {}
+        for d in find_runs(r.resolve()):
+            if not (runlock.holder(d, "controller") or runlock.holder(d, "supervisor")):
+                continue
+            try:
+                f = PG.facts(d)
+            except Exception:
+                continue
+            g = PG.name_for(d, r).split("/")[0]
+            groups.setdefault(g, []).append((d, f))
+        for g, items in groups.items():
+            rels = [(f["rel"], PG.name_for(d, r)) for d, f in items if f["rel"] is not None]
+            best = max(rels, default=(None, ""))
+            spent = sum(f["spent"] for _, f in items)
+            budget = sum(f["budget"] for _, f in items)
+            mins = max(f["elapsed_h"] for _, f in items) * 60
+            b = "" if best[0] is None else f" best {best[0] * 100:+.1f}%" + (f" ({best[1].split('/')[-1]})" if len(items) > 1 else "")
+            parts.append(f"{g} {len(items)}▶{b} · ${spent:.1f}/{budget:g} · {int(mins // 60)}h{int(mins % 60):02d}m")
+    print("MARBLE " + (" | ".join(parts) if parts else "idle"))
     return 0
 
 
@@ -827,6 +862,11 @@ def build_parser() -> argparse.ArgumentParser:
     erp.add_argument("out")
     erp.set_defaults(func=cmd_experiment_report)
 
+    sl = sub.add_parser("status", help="one-line summary of live MARBLE tasks (for Claude Code's statusLine)")
+    sl.add_argument("--line", action="store_true", help="one line (the only format for now)")
+    sl.add_argument("--root", action="append")
+    sl.set_defaults(func=cmd_status_line)
+
     jb = sub.add_parser("job", help="tracked long jobs: exit code + log recorded, the session is woken at the end"
                         ).add_subparsers(dest="job_cmd", required=True)
     js = jb.add_parser("start", help="start a command as a tracked job and return at once")
@@ -850,6 +890,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "foreground/background job, never detached)")
     pt.add_argument("--interval", type=float, default=300)
     pt.add_argument("--max-hours", type=float)
+    pt.add_argument("--wake-on", help="progress events that end the watch with exit 5 (default first,best,degrading,"
+                    "stopped; also confirmed, budget, heartbeat=60m; 'none' to report only end states)")
+    pt.add_argument("--min-interval", default="15m", help="least time between progress exits for non-urgent events")
     pt.add_argument("--recent-hours", type=float, default=24, help="ignore unfinished runs older than this")
     pt.add_argument("--all", action="store_true", help="also list finished tasks")
     pt.add_argument("--ack", nargs="+", metavar="DIR", help="acknowledge needs-human tasks (until new activity)")

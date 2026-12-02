@@ -60,7 +60,7 @@ PAUSE_ESCALATE_S = 24 * 3600      # a pause this long needs a human
 EMPTY_GRACE_S = 3600              # a run dir without events is 'starting' for this long
 PATROL_RESTARTS = 2
 PATROL_STALL_KILLS = 2
-DONE, HUMAN, NOTHING, MAX_HOURS, ERROR = 0, 3, 2, 4, 1
+DONE, HUMAN, NOTHING, MAX_HOURS, ERROR, PROGRESS = 0, 3, 2, 4, 1, 5
 ACTIVE = ("progressing", "restarting", "stalled", "stalled_supervisor", "orphaned", "running", "paused", "empty")
 
 
@@ -663,9 +663,12 @@ def live_watchers() -> list[dict]:
 
 
 def watch(root: Path | Iterable[Path], *, interval_s: float = 300, fix: bool = True, max_hours: float | None = None,
-          out=print) -> int:
-    """Repeat patrol passes. Exit 0: nothing active; 3: a human is needed; 4: max hours with tasks still active;
-    2: no MARBLE task under the roots at all; 1: repeated internal errors."""
+          out=print, wake_on: set[str] | None = None, heartbeat_s: float | None = None,
+          min_interval_s: float = 900) -> int:
+    """Repeat patrol passes. Exit 0: nothing active; 3: a human is needed; 5: progress (digest printed; re-arm the
+    watcher); 4: max hours with tasks still active; 2: no MARBLE task under the roots at all; 1: repeated errors."""
+    from . import progress as PG
+    kinds = set(PG.DEFAULT_WAKE_ON) if wake_on is None else set(wake_on)
     roots = [Path(r) for r in ([root] if isinstance(root, (str, Path)) else root)]
     reg = register_watcher(roots, fix)
     t0, last, fails, seen_any = time.time(), None, 0, False
@@ -693,6 +696,16 @@ def watch(root: Path | Iterable[Path], *, interval_s: float = 300, fix: bool = T
             if seen_any and res["active"] == 0:
                 out("patrol: no active MARBLE tasks left")
                 return DONE
+            if kinds:
+                runs = [(Path(t["path"]), PG.name_for(Path(t["path"]), roots[0])) for t in res["tasks"]
+                        if t["kind"] == "run"]
+                active_runs = [t for t in res["tasks"] if t["kind"] == "run" and t["state"] in ACTIVE]
+                rep, digest = PG.collect(runs, kinds=kinds, min_interval_s=min_interval_s, heartbeat_s=heartbeat_s,
+                                         root=Path(roots[0]).resolve(), any_active_other=bool(active_runs))
+                if rep:
+                    out(digest)
+                    PG.commit(rep, Path(roots[0]).resolve())
+                    return PROGRESS
             if not seen_any and time.time() - t0 >= min(interval_s * 2, 600):
                 out(f"patrol: no MARBLE task under {', '.join(str(r) for r in roots)} (wrong --root?)")
                 return NOTHING

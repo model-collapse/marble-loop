@@ -139,14 +139,24 @@ Each pass classifies every task under `runs/` (progressing / paused / stalled / 
 experiment drivers; leftover processes) and applies fixed remedies: kill a stalled controller so its supervisor
 restarts it, restart an orphaned run under a supervisor (at most twice), restart a dead experiment driver, kill
 processes left in finished runs. It never raises a budget. Exit codes, and what wakes you:
-**0** nothing is active any more · **3** a human is needed · **4** `--max-hours` ran out while tasks are still
-active (they are NOT finished: start a new watcher) · **2** nothing found under the roots (wrong `--root`?) ·
-**1** the patrol itself failed repeatedly (read its output, report it). Then:
+**0** nothing is active any more · **3** a human is needed · **5** progress (a digest is printed) · **4**
+`--max-hours` ran out while tasks are still active (they are NOT finished: start a new watcher) · **2** nothing
+found under the roots (wrong `--root`?) · **1** the patrol itself failed repeatedly (read its output, report it).
+Progress (exit 5) is reported for the first measured candidate, new bests, 3 failed candidates in a row and a run
+stopping while others continue (`--wake-on` to change, e.g. `--wake-on first,best,confirmed,budget,heartbeat=60m`,
+or `none`); non-urgent events are coalesced and at most every `--min-interval` (15 min). Then:
+- exit 5: post a short update to the user (3-5 lines: per run/tree best vs baseline, what changed, spend vs
+  budget; say plainly if candidates are failing), then **re-arm the same watcher command** right away.
 - exit 0: `marble patrol --all`, report each task's outcome (`/marble report`), and say what finished.
 - exit 3: show each *needs human* item with its detail and ask the user what to do; do not guess. A finished
   run marked `failed_setup` (configuration error, or most candidates failed before being measured) is **not a
   search result**: never report it as "the idea did not help". After the user has seen an item, acknowledge it
   with `marble patrol --ack <dir> --note "<what was decided>"` so the watcher stops exiting on it.
+For progress without waking you at all, the user can put `marble status --line --root <dir>` into Claude Code's
+`statusLine` setting (offer it; never change settings unasked). Out-of-session progress wakes (a fresh background
+session, at most hourly, only while no watcher covers the run) are opt-in with `MARBLE_WAKE_PROGRESS=fresh` set
+when launching.
+
 Do not end a turn with "I'll wait for it" unless this watcher is running (the plugin's Stop hook blocks the turn
 end once and tells you to start it). As a second line of defence MARBLE itself wakes the session that launched a
 run, campaign or experiment when it ends or needs a human (`claude --bg --resume <session>`, once per event;

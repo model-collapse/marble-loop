@@ -71,12 +71,13 @@ def test_watch_exit_codes(h):
     run = h.runs / "w"
     p = h.start("run", "start", str(h.bench), "--out", str(run), "--max-iters", "1", "--budget-usd", "2")
     assert p.wait(timeout=120) == 0
-    assert h.run("patrol", "--root", str(h.runs), "--watch", "--interval", "0.2").returncode == 0
+    assert h.run("patrol", "--root", str(h.runs), "--watch", "--interval", "0.2", "--wake-on", "none").returncode == 0
     h.sleep_file.write_text("20")
     live = h.runs / "live"
     h.start("run", "start", str(h.bench), "--out", str(live), "--max-iters", "2", "--budget-usd", "2", "--supervise")
     h.wait(lambda: h.holder(live, "controller"), what="controller")
-    r = h.run("patrol", "--root", str(h.runs), "--watch", "--interval", "0.5", "--max-hours", "0.0003")
+    r = h.run("patrol", "--root", str(h.runs), "--watch", "--interval", "0.5", "--max-hours", "0.0003",
+              "--wake-on", "none")
     assert r.returncode == 4 and "NOT finished" in r.stdout
     h.fail_file.write_text("1")                             # does not affect the live run's already-running eval
 
