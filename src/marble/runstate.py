@@ -70,6 +70,12 @@ class Node:
     eval_seconds: float = 0.0
     created: float = field(default_factory=time.time)
     finished: float | None = None
+    # hypothesis goals (docs/DESIGN-hypothesis.md): structural tag and measured attribution
+    touches_mechanism: int | None = None    # the diff vs the parent touches the mechanism globs
+    ablated_score: float | None = None      # the same commit evaluated with the mechanism switched off
+    attr_delta: float | None = None         # relative score the mechanism is worth in this candidate
+    attributed: int | None = None           # attr_delta >= hypothesis.delta
+    is_open_best: int = 0                   # best on the open board (all candidates, by score)
 
 
 _NODE_FIELDS = [f.name for f in fields(Node)]
@@ -128,6 +134,7 @@ class RunConfig:
                                         # picks a saturated/closed family (marble.ledger)
     escalate_on_plateau: bool = True    # on a plateau, re-run the analyst for the remaining floor and ask the
                                         # planner to change the mechanism, not the variant
+    attribution_repeats: int = 1        # hypothesis goals: evaluations with the mechanism off per would-be best
     config_error_after: int = 2         # stop as "config error" after this many candidates in a row fail integrity
                                         # on the same files that no agent changed (0 = never)
     config_failure_after: int = 4       # stop as "config error (suspected)" after this many different candidates in a
@@ -217,6 +224,18 @@ class RunState:
     def best(self) -> Node | None:
         row = self.db.execute(f"SELECT {', '.join(_NODE_FIELDS)} FROM nodes WHERE is_best=1 ORDER BY id DESC LIMIT 1").fetchone()
         return Node(**dict(zip(_NODE_FIELDS, row))) if row else None
+
+    def open_best(self) -> Node | None:
+        row = self.db.execute(f"SELECT {', '.join(_NODE_FIELDS)} FROM nodes WHERE is_open_best=1 ORDER BY id DESC "
+                              "LIMIT 1").fetchone()
+        return Node(**dict(zip(_NODE_FIELDS, row))) if row else None
+
+    def set_open_best(self, node: Node) -> None:
+        with self._lock:
+            self.db.execute("UPDATE nodes SET is_open_best=0")
+            self.db.execute("UPDATE nodes SET is_open_best=1 WHERE id=?", (node.id,))
+        node.is_open_best = 1
+        self.event("new_open_best", node=node.id, score=node.score, attributed=node.attributed)
 
     def set_best(self, node: Node) -> None:
         with self._lock:

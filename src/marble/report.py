@@ -174,6 +174,34 @@ def insensitive_eval(nodes, k: int = 3) -> str | None:
     return None
 
 
+def hypothesis_section(cfg, nodes, ev, best, score_key) -> list[str]:
+    """Goal-relative reporting (docs/DESIGN-hypothesis.md §5-6): the goal board first, the open board apart."""
+    try:
+        from .spec import load_spec
+        spec = load_spec(cfg.benchmark)
+    except Exception:
+        return []
+    h = spec.hypothesis
+    if h is None:
+        return []
+    root = nodes[0]
+    rel = lambda n: None if not (n and n.score is not None and root.score) else (
+        (n.score - root.score) / abs(root.score) * (1 if spec.score.direction == "maximize" else -1))
+    pct = lambda x: "-" if x is None else f"{x:+.1%}"
+    checks = [e for e in ev if e.get("type") == "attribution"]
+    passed = sum(1 for e in checks if e.get("attributed"))
+    ob = next((n for n in nodes if n.is_open_best), None)
+    L = ["## Hypothesis", "", f"- claim: {h.statement}", f"- mechanism: {', '.join(h.mechanism)}; gate δ = {h.delta:.1%} "
+         f"(switching the mechanism off must cost at least this); scaffold {h.scaffold}",
+         f"- **goal best (counts): node #{best.id}, {score_key} {_fmt(best.score)} ({pct(rel(best))} vs baseline)"
+         + (f", mechanism worth {pct(best.attr_delta)}**" if best.id != root.id else " — no attributed candidate yet**"),
+         f"- attribution checks: {len(checks)}, passed {passed}"]
+    if ob and ob.id != best.id:
+        L.append(f"- open board best (does NOT count for the hypothesis): node #{ob.id}, {score_key} {_fmt(ob.score)} "
+                 f"({pct(rel(ob))} vs baseline), mechanism worth {pct(ob.attr_delta) if ob.attr_delta is not None else 'not measured'}")
+    return L + [""]
+
+
 def build_report(run_dir: Path, score_key: str | None = None, stop: str | None = None) -> str:
     run_dir = Path(run_dir).resolve()
     st = RunState(run_dir)
@@ -204,6 +232,7 @@ def build_report(run_dir: Path, score_key: str | None = None, stop: str | None =
          f"- baseline: {score_key} = {_fmt(root.score)}",
          f"- **best: node #{best.id}, {score_key} = {_fmt(best.score)}**"
          + (f" (confirmation eval: {_fmt(best.full_score)})" if best.full_score is not None else ""), ""]
+    L += hypothesis_section(cfg, nodes, ev, best, score_key)
     # best path
     path, cur = [], best
     while cur is not None:

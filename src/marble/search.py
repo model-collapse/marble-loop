@@ -32,7 +32,7 @@ from . import policy
 from . import report
 from . import roles
 from .agents import EDIT_TOOLS, READ_TOOLS, AgentCall, AgentResult, run_agent
-from .cleanroom import protected_manifest
+from .cleanroom import match_any, protected_manifest
 from .evaluate import EvalSummary, run_repeats, run_tool
 from .launcher import LocalLauncher
 from .lessons import LessonStore
@@ -218,7 +218,7 @@ class Controller:
         return None
 
     def evaluate(self, node: Node, candidate: Path | None, *, mode: str | None, tag: str,
-                 record: bool = True, repeats: int | None = None) -> EvalSummary:
+                 record: bool = True, repeats: int | None = None, extra_env: dict | None = None) -> EvalSummary:
         out = self.node_dir(node.id) / "eval" / tag
         if out.exists():
             shutil.rmtree(out)
@@ -236,7 +236,8 @@ class Controller:
             return w
 
         summary = run_repeats(self.spec, launcher=self.launcher, out_dir=out, repeats=repeats or self.cfg.repeats,
-                              mode=mode, candidate=candidate, manifest=self.manifest(), on_sample_factory=watch)
+                              mode=mode, candidate=candidate, manifest=self.manifest(), on_sample_factory=watch,
+                              extra_env=extra_env)
         st = summary.stats()
         (out / "summary.json").write_text(json.dumps(st, indent=2))
         first_bad = next((r for r in summary.results if not r.ok), None)
@@ -511,6 +512,29 @@ class Controller:
             except Exception as e:
                 self.log(f"wake failed: {e}")
 
+    def _touches_mechanism(self, parent: Node, node: Node) -> bool:
+        if not (parent.sha and node.sha and parent.sha != node.sha):
+            return False
+        changed = [x for x in self.ws.git("diff", "--name-only", "-z", parent.sha, node.sha).split("\0") if x]
+        return any(match_any(f, self.spec.hypothesis.mechanism) for f in changed)
+
+    def _attribute(self, node: Node, wt: Path) -> None:
+        """Evaluate the same commit with the mechanism switched off (the protected ablation switch)."""
+        h = self.spec.hypothesis
+        st = self.evaluate(node, wt, mode=h.ablation_mode or self.cfg.eval_mode, tag="ablation", record=False,
+                           repeats=self.cfg.attribution_repeats, extra_env=h.ablation_env).stats()
+        on = node.full_score if (node.full_score is not None and h.ablation_mode is None
+                                 and self.confirm_mode() == self.cfg.eval_mode) else node.score
+        if st["status"] != "ok" or st["score_mean"] is None or not on:
+            node.ablated_score, node.attr_delta, node.attributed = None, None, 0
+        else:
+            off = st["score_mean"]
+            d = ((on - off) if self.spec.score.direction == "maximize" else (off - on)) / abs(off) if off else None
+            node.ablated_score, node.attr_delta = off, d
+            node.attributed = int(d is not None and d >= h.delta)
+        self.state.event("attribution", node=node.id, score=on, ablated=node.ablated_score, delta=node.attr_delta,
+                         attributed=bool(node.attributed), status=st["status"])
+
     def _config_error(self) -> str | None:
         """Systematic failures that point at the benchmark/workspace, not the search (cases/2026-12-01-...):
         (a) the last k evaluated candidates failed integrity on the same files, none of which they changed;
@@ -677,6 +701,19 @@ class Controller:
         return all(n.family in older for n in recent)
 
     def directive(self, parent: Node, action: str, node: Node, escalate: dict | bool | None = None) -> str:
+        return self._directive(parent, action, node, escalate) + self._hypothesis_text()
+
+    def _hypothesis_text(self) -> str:
+        h = self.spec.hypothesis
+        if h is None:
+            return ""
+        return (f"\n\nHYPOTHESIS UNDER TEST: {h.statement}\nThe mechanism lives in {', '.join(h.mechanism)}. A candidate "
+                f"counts as this run's result only if switching the mechanism off costs at least {h.delta:.1%} of the "
+                "score (measured automatically with a protected switch); gains that do not depend on the mechanism "
+                "are kept on a separate board and do not count. In your plan, state how the change tests or "
+                "strengthens the hypothesis (e.g. makes the mechanism carry more of the result).")
+
+    def _directive(self, parent: Node, action: str, node: Node, escalate: dict | bool | None = None) -> str:
         if action == "lesson_test" and self._lesson_test:
             self.state.event("lesson_test", node=node.id, lesson=self._lesson_test["id"])
             return roles.lesson_test_directive(self._lesson_test, f"node #{parent.id}")
@@ -859,6 +896,21 @@ class Controller:
                 if not ok_full:
                     beat_best = False
                     confirm_note += f" below threshold {thr_full:.2%} → not a new best"
+        h = self.spec.hypothesis
+        if h is not None and ok:
+            node.touches_mechanism = int(self._touches_mechanism(parent, node))
+            if beat_best:              # would become the goal's best: measure what the mechanism is worth in it
+                self._attribute(node, wt)
+                if not node.attributed:
+                    beat_best = False
+                    confirm_note += (f"; attribution: mechanism worth {node.attr_delta:+.2%} (< δ {h.delta:.2%}) "
+                                     "→ open board only, not the goal's best" if node.attr_delta is not None
+                                     else "; attribution failed → open board only")
+                else:
+                    confirm_note += f"; attribution: mechanism worth {node.attr_delta:+.2%} (≥ δ {h.delta:.2%})"
+            ob = self.state.open_best() or self.state.nodes()[0]
+            if improvement(self.spec, ob, node)[0] and not (confirm_note and "rejected" in confirm_note):
+                self.state.set_open_best(node)
         node.improved = int(beat_parent)
         node.finished = time.time()
         self.state.update(node)
@@ -960,6 +1012,12 @@ class Controller:
         if rr.ok:
             g = self.lessons.add_reflection(rr.output, node=node.id, parent=parent.id, family=child.family, gain=gain,
                                             threshold=threshold, node_failed=child.eval_status != "ok", iteration=node.id)
+            if self.spec.hypothesis is not None and child.attributed == 0 and g.lesson_id:
+                l = self.lessons.get(g.lesson_id)      # a gain that does not depend on the mechanism
+                if l and not str(l.get("title", "")).startswith("[OUT OF SCOPE"):
+                    tag = "[OUT OF SCOPE for the hypothesis: the gain did not depend on the mechanism] "
+                    l["title"], l["claim"] = tag + (l.get("title") or ""), tag + (l.get("claim") or "")
+                    self.lessons._save({k: l.get(k) for k in l if not k.startswith("_")})
             if g.gate in ("G1", "G2"):
                 self.incidents.add(insp.Incident("lesson_rejected", node.id, f"{g.gate}: {g.reason}: {rr.output.get('title')}",
                                                  action="rejected"))
