@@ -57,6 +57,24 @@ the current project.
 1. **Understand the goal and the repo.** Read the README, entry points, tests, existing benchmark/eval
    scripts. Work out: what number expresses the goal, how to measure it reproducibly in minutes, which code
    the improvement may touch, and what must stay fixed.
+   **Classify the goal first, and show the classification to the user:**
+   - *optimize*: "make X faster", "get the loss below Y", "leading results on Z" with no claim about why.
+   - *hypothesis*: "does X improve Y", "prove that …", "is the gain due to X", or project notes that say gains
+     must be attributable to a mechanism. An optimizer takes the cheapest path to the number, so a hypothesis
+     goal run as plain optimization usually answers a different question (cases/2026-12-02-goal-drift-research-values).
+   For a hypothesis goal the contract additionally needs (docs/DESIGN-hypothesis.md):
+   - **statement**: the claim, in one sentence;
+   - **mechanism**: the globs where X lives — by default the ONLY editable files (the training scaffold —
+     batching, precision, epochs, pooling — stays protected);
+   - **ablation switch**: an env var (KEY=VALUE) that turns X off for the same candidate, read by *protected*
+     code only (e.g. a protected training wrapper sets the label-loss weights to 0). If the project has none,
+     propose adding it to a protected wrapper and get the user's OK; if the user cannot provide one, the run is
+     *optimize* mode and you record (as a constraint) that attribution is out of scope;
+   - **δ**: the minimum relative effect X must have (ablating it must cost at least δ) for a candidate to count.
+   Scope: offer widening the scaffold only as a research-risk question — "this allows gains unrelated to X
+   (batching, precision, epochs); they will be kept on a separate board, not as the result" — never as a
+   *Recommended* default; record the user's reason with `--scaffold open --scaffold-consent "<reason>"`.
+   Do not defer attribution to "after the run".
 2. **Draft the contract** and show it as a short table:
    - **metric**: name, direction (maximize/minimize), how it is printed or written;
    - **eval command**: run from the repo root, preferably an existing script (add a small wrapper
@@ -75,7 +93,9 @@ the current project.
    marble bench init <repo> --out benchmarks/<name> --goal "<goal>" \
      --eval-cmd "<cmd>" [--full-cmd "<cmd>"] --score-regex '<metric>: ([-+0-9.eE]+)' --score-key <metric> \
      --direction <minimize|maximize> --editable '<glob>' [...] --protected '<glob>' [...] \
-     [--gpu 1] [--timeout <s>] [--repeats 3] [--min-rel-improvement 0.02]
+     [--gpu 1] [--timeout <s>] [--repeats 3] [--min-rel-improvement 0.02] \
+     [--hypothesis "<statement>" --mechanism '<glob>' [...] --ablation-env KEY=VALUE --delta 0.01 \
+      [--scaffold open --scaffold-consent "<reason>"]]
    ```
    (`--score-file '{out}/score.json'` instead of `--score-regex` if the command writes JSON.)
 5. **Check it measures what it should**: `marble bench calibrate benchmarks/<name> --repeats 2`. It must be
@@ -83,7 +103,9 @@ the current project.
    re-run `bench init --force`. Show the user the baseline value and the noise. Then
    `marble bench validate benchmarks/<name> --probe`: it deliberately breaks an editable file and requires the
    evaluation to change, and fails when the evaluation runs the original project (an editable install, an absolute
-   path). `marble run plan` runs the same probe.
+   path). `marble run plan` runs the same probe. For a hypothesis it also evaluates the baseline with the mechanism switched off and
+   reports the baseline's own Δ: show it to the user. A Δ below δ means the mechanism is (nearly) inert before
+   any search — information, not an error; confirm that the run should try to make it matter.
 6. Continue with **plan**, passing the goal: `marble run plan benchmarks/<name> ... --goal "<goal>"
    [--constraint "<c>"]... [--target <value>]`, then **start**.
 

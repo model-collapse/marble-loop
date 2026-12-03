@@ -97,3 +97,35 @@ def probe(spec, *, launcher, out_dir: Path, mode: str | None = None, max_files: 
             "does not run the candidate's code (editable install, absolute path, cached result) — every run on this "
             "benchmark would look like a null result")
     return res
+
+
+def ablation_check(spec, *, launcher, out_dir: Path, repeats: int = 1, mode: str | None = None, log=lambda s: None) -> dict:
+    """Evaluate the baseline with the hypothesis mechanism on and off (docs/DESIGN-hypothesis.md §3): both must
+    evaluate, and the baseline's own Δ is reported (Δ ≈ 0 is information — the mechanism is inert in the baseline,
+    e.g. a 'bypass heads' null — not an error)."""
+    from .evaluate import run_repeats
+    h = spec.hypothesis
+    out_dir = Path(out_dir)
+    on = run_repeats(spec, launcher=launcher, out_dir=out_dir / "mechanism-on", repeats=repeats, mode=mode)
+    off = run_repeats(spec, launcher=launcher, out_dir=out_dir / "mechanism-off", repeats=repeats,
+                      mode=h.ablation_mode or mode, extra_env=h.ablation_env)
+    res = {"on": {"status": on.status, "scores": on.scores}, "off": {"status": off.status, "scores": off.scores},
+           "delta": None, "errors": [], "notes": []}
+    if on.status != "ok":
+        res["errors"].append(f"the baseline does not evaluate with the mechanism on ({on.status})")
+        return res
+    if off.status != "ok":
+        err = next((r.error for r in off.results if r.error), "")
+        res["errors"].append(f"the baseline does not evaluate with the mechanism switched off ({off.status}: {err}); "
+                             f"the ablation switch {h.ablation_env} must produce a working variant without X")
+        return res
+    a, b = sum(on.scores) / len(on.scores), sum(off.scores) / len(off.scores)
+    d = ((a - b) if spec.score.direction == "maximize" else (b - a)) / abs(b) if b else None
+    res["delta"] = d
+    log(f"  baseline with the mechanism: {a:.6g}; without: {b:.6g}; Δ = {d:+.2%} (gate δ = {h.delta:.2%})"
+        if d is not None else f"  baseline with: {a:.6g}; without: {b:.6g}")
+    if d is not None and d < h.delta:
+        res["notes"].append(f"in the baseline the mechanism is worth {d:+.2%} (< δ {h.delta:.2%}): it is (nearly) inert "
+                            "before any search. That is information, not an error — confirm that the run should try "
+                            "to make it matter")
+    return res

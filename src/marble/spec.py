@@ -118,6 +118,25 @@ class NoiseSpec:
 
 
 @dataclass
+class HypothesisSpec:
+    """A hypothesis goal (docs/DESIGN-hypothesis.md): 'X improves the score because of X'.
+
+    mechanism   globs where X lives (editable); everything else editable is the scaffold
+    ablation    how to evaluate the SAME candidate with X off: env vars (and optionally an eval mode), consumed by
+                protected code only, so agents cannot change what 'off' means
+    delta       X must be worth at least this relative score (ablating it must cost >= delta) to count
+    scaffold    'protected' (default: editable = mechanism) or 'open' (needs scaffold_consent, recorded)
+    """
+    statement: str
+    mechanism: list[str]
+    ablation_env: dict[str, str]
+    delta: float
+    ablation_mode: str | None = None
+    scaffold: str = "protected"
+    scaffold_consent: str = ""
+
+
+@dataclass
 class BenchmarkSpec:
     name: str
     bench_dir: Path
@@ -134,6 +153,7 @@ class BenchmarkSpec:
     env: dict[str, str] = field(default_factory=dict)
     analyze: list[AnalyzeTool] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
+    hypothesis: HypothesisSpec | None = None
 
     def mode(self, name: str | None) -> CommandSpec:
         name = name or self.default_mode
@@ -187,7 +207,7 @@ def load_spec(path: str | os.PathLike, env: dict[str, str] | None = None) -> Ben
 def parse_spec(raw: dict, bench_dir: Path) -> BenchmarkSpec:
     top = {
         "schema_version", "name", "description", "repo", "setup", "env", "editable", "protected",
-        "analyze", "evaluate", "default_mode", "score", "correctness", "noise",
+        "analyze", "evaluate", "default_mode", "score", "correctness", "noise", "hypothesis",
     }
     _reject_unknown(raw, top, "benchmark")
     version = raw.get("schema_version", SCHEMA_VERSION)
@@ -290,8 +310,44 @@ def parse_spec(raw: dict, bench_dir: Path) -> BenchmarkSpec:
         evaluate=evaluate, default_mode=default_mode, score=score, correctness=correctness,
         noise=NoiseSpec(repeats=repeats, min_rel_improvement=float(mri)),
         description=str(raw.get("description", "")), setup=setup, env=env, analyze=analyze,
-        schema_version=version,
+        schema_version=version, hypothesis=_parse_hypothesis(raw.get("hypothesis"), evaluate),
     )
+
+
+def _parse_hypothesis(raw: Any, evaluate: dict) -> HypothesisSpec | None:
+    if raw is None:
+        return None
+    _expect_mapping(raw, "hypothesis")
+    _reject_unknown(raw, {"statement", "mechanism", "ablation", "delta", "scaffold", "scaffold_consent"}, "hypothesis")
+    st = raw.get("statement")
+    if not isinstance(st, str) or not st.strip():
+        raise SpecError("hypothesis.statement must be a non-empty sentence (what is claimed about X)")
+    mech = _str_list(raw.get("mechanism"), "hypothesis.mechanism", required=True)
+    abl = raw.get("ablation")
+    _expect_mapping(abl, "hypothesis.ablation")
+    _reject_unknown(abl, {"env", "mode"}, "hypothesis.ablation")
+    aenv = abl.get("env") or {}
+    _expect_mapping(aenv, "hypothesis.ablation.env")
+    if not aenv:
+        raise SpecError("hypothesis.ablation.env must name the protected switch that turns X off (e.g. {LABELS: off})")
+    mode = abl.get("mode")
+    if mode is not None and mode not in evaluate:
+        raise SpecError(f"hypothesis.ablation.mode '{mode}' is not an eval mode ({sorted(evaluate)})")
+    try:
+        delta = float(raw.get("delta"))
+    except (TypeError, ValueError):
+        raise SpecError("hypothesis.delta must be a number (minimum relative score X must be worth, e.g. 0.01)") from None
+    if not 0 < delta < 1:
+        raise SpecError("hypothesis.delta must be between 0 and 1 (a relative score difference)")
+    scaffold = raw.get("scaffold", "protected")
+    if scaffold not in ("protected", "open"):
+        raise SpecError("hypothesis.scaffold must be 'protected' or 'open'")
+    consent = str(raw.get("scaffold_consent") or "")
+    if scaffold == "open" and not consent.strip():
+        raise SpecError("hypothesis.scaffold: open needs scaffold_consent: the recorded reason why gains unrelated to "
+                        "the mechanism are acceptable (they will be kept on a separate board)")
+    return HypothesisSpec(statement=st.strip(), mechanism=mech, ablation_env={str(k): str(v) for k, v in aenv.items()},
+                          delta=delta, ablation_mode=mode, scaffold=scaffold, scaffold_consent=consent)
 
 
 # --------------------------------------------------------------------------- validation
@@ -330,7 +386,51 @@ def validate_spec(spec: BenchmarkSpec) -> list[str]:
         warnings.append("noise.repeats=1: improvements cannot be separated from noise")
     if spec.default_mode != "quick" and len(spec.evaluate) > 1:
         warnings.append(f"default_mode is '{spec.default_mode}', not 'quick'")
+    if spec.hypothesis is not None:
+        warnings += _validate_hypothesis(spec, files)
     return warnings
+
+
+def _validate_hypothesis(spec: BenchmarkSpec, files: list[str]) -> list[str]:
+    """Static checks of a hypothesis contract (docs/DESIGN-hypothesis.md §3)."""
+    from .cleanroom import match_any
+    h, warnings = spec.hypothesis, []
+    mech_files = [f for f in files if match_any(f, h.mechanism)]
+    if not mech_files:
+        warnings.append(f"hypothesis.mechanism matches no baseline files (only new files): {h.mechanism}")
+    not_editable = [f for f in mech_files if not match_any(f, spec.editable)]
+    if not_editable:
+        raise SpecError(f"mechanism files must be editable: {not_editable[:5]}")
+    prot_mech = [f for f in mech_files if match_any(f, spec.protected)]
+    if prot_mech:
+        raise SpecError(f"mechanism files are protected: {prot_mech[:5]}")
+    scaffold = [f for f in files if match_any(f, spec.editable) and not match_any(f, h.mechanism)]
+    if scaffold and h.scaffold == "protected":
+        raise SpecError(f"with hypothesis.scaffold: protected the editable files must be the mechanism; also editable: "
+                        f"{scaffold[:6]}. Narrow `editable` to the mechanism, or set scaffold: open with a recorded "
+                        "scaffold_consent (gains there are unrelated to the hypothesis)")
+    if scaffold:
+        warnings.append(f"scaffold is open ({len(scaffold)} editable file(s) outside the mechanism): gains there go to "
+                        f"the open board. Consent: {h.scaffold_consent}")
+    # the ablation switch must be consumed by protected code only
+    texts = {f: _read(spec.repo / f) for f in files}
+    cmds = " ".join([m.cmd for m in spec.evaluate.values()] + [str(v) for v in spec.env.values()])
+    for var in h.ablation_env:
+        in_edit = [f for f in files if match_any(f, spec.editable) and var in texts[f]]
+        if in_edit:
+            raise SpecError(f"the ablation switch {var} is read by editable code ({in_edit[:3]}): agents could change "
+                            "what 'mechanism off' means. Consume it in a protected file (e.g. the training wrapper)")
+        in_prot = [f for f in files if match_any(f, spec.protected) and var in texts[f]]
+        if not in_prot and var not in cmds:
+            raise SpecError(f"nothing protected reads the ablation switch {var}: it would not turn the mechanism off")
+    return warnings
+
+
+def _read(p: Path) -> str:
+    try:
+        return p.read_text(errors="ignore") if p.stat().st_size < 4_000_000 else ""
+    except OSError:
+        return ""
 
 
 # --------------------------------------------------------------------------- helpers

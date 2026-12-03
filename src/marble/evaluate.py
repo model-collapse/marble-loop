@@ -104,6 +104,7 @@ def run_eval(
     manifest: dict[str, str] | None = None,
     keep_workdir: bool = False,
     on_sample: Callable[[JobHandle, Sample], None] | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> EvalResult:
     mode_name = mode or spec.default_mode
     cmd_spec = spec.mode(mode_name)
@@ -134,6 +135,7 @@ def run_eval(
         values = {"out": eval_out, "workdir": room.path, "bench_dir": spec.bench_dir}
         cmd = render_cmd(cmd_spec.cmd, **values)
         env = {k: render(v, **values) for k, v in spec.env.items()}
+        env.update(extra_env or {})          # e.g. the hypothesis ablation switch
         job = launcher.run(
             cmd, cwd=room.path, resources=cmd_spec.resources, timeout=cmd_spec.timeout,
             log_path=out_dir / "eval.log", env=env, on_sample=on_sample,
@@ -225,6 +227,7 @@ def run_repeats(
     stop_on_failure: bool = True,
     on_result: Callable[[int, EvalResult], None] | None = None,
     on_sample_factory: Callable[[int], Callable[[JobHandle, Sample], None]] | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> EvalSummary:
     repeats = repeats or spec.noise.repeats
     manifest = manifest if manifest is not None else protected_manifest(spec)
@@ -233,7 +236,7 @@ def run_repeats(
     for i in range(repeats):
         r = run_eval(spec, launcher=launcher, out_dir=Path(out_dir) / f"rep{i}", mode=mode_name,
                      candidate=candidate, manifest=manifest, keep_workdir=keep_workdir,
-                     on_sample=on_sample_factory(i) if on_sample_factory else None)
+                     on_sample=on_sample_factory(i) if on_sample_factory else None, extra_env=extra_env)
         results.append(r)
         if on_result:
             on_result(i, r)

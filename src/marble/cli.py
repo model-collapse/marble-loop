@@ -41,6 +41,29 @@ def _print(obj, as_json: bool) -> None:
         print(json.dumps(obj, indent=2, default=str))
 
 
+def _hypothesis_arg(args) -> dict | None:
+    if not args.hypothesis:
+        if args.mechanism or args.ablation_env:
+            raise SpecError("--mechanism / --ablation-env need --hypothesis \"<statement>\"")
+        return None
+    abl = {}
+    for kv in args.ablation_env:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            raise SpecError(f"--ablation-env expects KEY=VALUE, got {kv!r}")
+        abl[k] = v
+    if not args.mechanism or not abl or args.delta is None:
+        raise SpecError("a hypothesis needs --mechanism GLOB (repeatable), --ablation-env KEY=VALUE (the protected "
+                        "switch that turns the mechanism off) and --delta (minimum relative effect, e.g. 0.01)")
+    h = {"statement": args.hypothesis, "mechanism": list(args.mechanism), "ablation": {"env": abl},
+         "delta": args.delta, "scaffold": args.scaffold}
+    if args.ablation_mode:
+        h["ablation"]["mode"] = args.ablation_mode
+    if args.scaffold == "open":
+        h["scaffold_consent"] = args.scaffold_consent or ""
+    return h
+
+
 def cmd_bench_init(args) -> int:
     from .scaffold import scaffold
 
@@ -56,6 +79,7 @@ def cmd_bench_init(args) -> int:
         score_file=args.score_file, score_key=args.score_key, name=args.name, timeout=args.timeout,
         full_timeout=args.full_timeout, repeats=args.repeats, min_rel_improvement=args.min_rel_improvement,
         gpu=args.gpu, cpu=args.cpu, correctness_key=args.correctness_key, env=env or None,
+        hypothesis=_hypothesis_arg(args),
         max_mb=args.max_mb, force=args.force)
     print(f"✓ created {out / 'benchmark.yaml'}")
     for w in warnings:
@@ -106,6 +130,20 @@ def cmd_validate(args) -> int:
         pr = PR.probe(spec, launcher=_probe_launcher(spec), out_dir=_default_out(spec.name, "probe"),
                       log=(lambda s: None) if args.json else print)
         info["probe"] = pr
+        if spec.hypothesis is not None:
+            if not args.json:
+                print("checking the hypothesis ablation switch on the baseline (2 evaluations) …", flush=True)
+            ab = PR.ablation_check(spec, launcher=_probe_launcher(spec), out_dir=_default_out(spec.name, "ablation"),
+                                   log=(lambda s: None) if args.json else print)
+            info["ablation"] = ab
+            if ab["errors"]:
+                info["errors"] = ab["errors"]
+                if args.json:
+                    _print(info, True)
+                else:
+                    print(f"✗ {spec.name}: {ab['errors'][0]}", file=sys.stderr)
+                return 2
+            warnings += ab["notes"]
         if pr["sensitive"] is False:
             info["errors"] = pr["warnings"]
             if args.json:
@@ -283,6 +321,15 @@ def cmd_run_plan(args) -> int:
         if pr["sensitive"] is False:
             print(f"✗ {pr['warnings'][0]}\n  (skip this check with --no-probe if you are sure)", file=sys.stderr)
             return 2
+        if spec.hypothesis is not None:
+            print("checking the hypothesis ablation switch on the baseline …", flush=True)
+            ab = PR.ablation_check(spec, launcher=launcher, out_dir=out / "ablation", mode=calib_modes[0], log=print)
+            (out / "ablation.json").write_text(json.dumps(ab, indent=2, default=str))
+            if ab["errors"]:
+                print(f"✗ {ab['errors'][0]}", file=sys.stderr)
+                return 2
+            for n in ab["notes"]:
+                print(f"  ! {n}")
     analyze_s = 0.0
     for tool in spec.analyze if not args.no_analyze else []:
         r = run_tool(spec, tool, launcher=launcher, out_dir=out / "analyze" / tool.name)
@@ -790,6 +837,16 @@ def build_parser() -> argparse.ArgumentParser:
     ini.add_argument("--env", action="append", default=[], help="KEY=VALUE for the evaluation (repeatable)")
     ini.add_argument("--max-mb", type=float, default=500.0)
     ini.add_argument("--force", action="store_true")
+    hy = ini.add_argument_group("hypothesis goal (docs/DESIGN-hypothesis.md)")
+    hy.add_argument("--hypothesis", help="the claim to test, e.g. \"label supervision improves nDCG because of the labels\"")
+    hy.add_argument("--mechanism", action="append", default=[], help="glob where the mechanism lives (repeatable)")
+    hy.add_argument("--ablation-env", action="append", default=[],
+                    help="KEY=VALUE that turns the mechanism off, read by protected code (repeatable)")
+    hy.add_argument("--ablation-mode", help="eval mode to use for the ablated evaluation (default: the same mode)")
+    hy.add_argument("--delta", type=float, help="minimum relative score the mechanism must be worth, e.g. 0.01")
+    hy.add_argument("--scaffold", choices=["protected", "open"], default="protected",
+                    help="protected (default): only the mechanism is editable")
+    hy.add_argument("--scaffold-consent", help="required with --scaffold open: why gains unrelated to the mechanism are acceptable")
     ini.set_defaults(func=cmd_bench_init)
 
     v = bench.add_parser("validate", help="check benchmark.yaml against the repo")
