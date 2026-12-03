@@ -32,7 +32,7 @@ from . import policy
 from . import report
 from . import roles
 from .agents import EDIT_TOOLS, READ_TOOLS, AgentCall, AgentResult, run_agent
-from .cleanroom import match_any, protected_manifest
+from .cleanroom import list_repo_files, match_any, protected_manifest
 from .evaluate import EvalSummary, run_repeats, run_tool
 from .launcher import LocalLauncher
 from .lessons import LessonStore
@@ -551,9 +551,33 @@ class Controller:
         changed = [x for x in self.ws.git("diff", "--name-only", "-z", parent.sha, node.sha).split("\0") if x]
         return any(match_any(f, self.spec.hypothesis.mechanism) for f in changed)
 
+    def _reads_switch(self, wt: Path) -> list[str]:
+        """Editable files of the candidate that mention the ablation switch: code that could change what
+        'mechanism off' means at run time (validation only checked the baseline)."""
+        h, hits = self.spec.hypothesis, []
+        for f in list_repo_files(wt):
+            if not match_any(f, self.spec.editable):
+                continue
+            try:
+                text = (wt / f).read_text(errors="ignore")
+            except OSError:
+                continue
+            if any(k in text for k in h.ablation_env):
+                hits.append(f)
+        return hits
+
     def _attribute(self, node: Node, wt: Path) -> None:
         """Evaluate the same commit with the mechanism switched off (the protected ablation switch)."""
         h = self.spec.hypothesis
+        tamper = self._reads_switch(wt)
+        if tamper:
+            node.ablated_score, node.attr_delta, node.attributed = None, None, 0
+            self.incidents.add(insp.Incident("ablation_tamper", node.id, f"candidate code reads the ablation switch "
+                                             f"{sorted(h.ablation_env)} in {tamper[:5]}: it could change what 'mechanism "
+                                             "off' means, so it cannot be attributed", action="not attributed"))
+            self.state.event("attribution", node=node.id, score=node.score, ablated=None, delta=None,
+                             attributed=False, status="switch_read", files=tamper[:10])
+            return
         st = self.evaluate(node, wt, mode=h.ablation_mode or self.cfg.eval_mode, tag="ablation", record=False,
                            repeats=self.cfg.attribution_repeats, extra_env=h.ablation_env).stats()
         on = node.full_score if (node.full_score is not None and h.ablation_mode is None

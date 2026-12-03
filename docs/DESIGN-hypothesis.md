@@ -1,7 +1,8 @@
 # Design: hypothesis goals — research values the optimizer cannot route around (issue #2)
 
-Status: agreed design; steps 1-4 implemented (contract, attribution + boards, drift alarm + goal-relative
-digests, `research from-run` paired verdict), step 5 (end-to-end case replay) open · 2026-12-03 · case: `cases/2026-12-02-goal-drift-research-values/`
+Status: agreed design; steps 1-5 implemented (contract, attribution + boards, drift alarm + goal-relative
+digests, `research from-run` paired verdict, end-to-end case replay in `tests/integration/test_hypothesis_case.py`;
+candidates whose editable files read the ablation switch are not attributed: `ablation_tamper` incident) · 2026-12-03 · case: `cases/2026-12-02-goal-drift-research-values/`
 
 ## 1. Problem and principle
 
