@@ -117,3 +117,30 @@ def test_unsupervised_run_start_is_registered_and_seen_by_the_stop_hook(h, monke
     hooks.stop_check()
     out = json.loads(capsys.readouterr().out)
     assert out["decision"] == "block" and "elsewhere" in out["reason"]
+
+
+@pytest.mark.parametrize("cmd", [
+    "gh issue create --title t --body-file - <<EOF\nWe tried a larger batch size and clustered batching.\nat 5pm batch 32 won\nEOF",
+    "cat > notes.md <<EOF\nat 5pm we ran batch jobs & left\nEOF", "cat crontab.txt", "python train.py --mode batch"])
+def test_detach_guard_ignores_heredoc_text_and_arguments(cmd, monkeypatch, capsys):
+    """Issue #2 side finding: `gh issue create` with a heredoc mentioning 'batch size' was blocked."""
+    rc, err = _guard({"tool_name": "Bash", "tool_input": {"command": cmd}}, monkeypatch, capsys)
+    assert rc == 0, err
+
+
+def test_same_mode_confirmation_and_the_no_confirmation_warning(tmp_path, launcher, monkeypatch):
+    """Issue #2 side finding: confirm_mode equal to the eval mode was silently a no-op."""
+    from .. import test_explore as TE
+    monkeypatch.setattr(TE.search, "run_agent", TE.Agent(values=[2.0, 3.0], families=["a", "b"]))
+    ctl = TE._ctl(tmp_path / "a", launcher, max_iterations=2, search="greedy")
+    ctl.cfg.confirm_mode, ctl.cfg.confirm_repeats = "quick", 2
+    ctl.state.save_config(ctl.cfg)
+    ctl.run()
+    bests = [n for n in ctl.state.nodes()[1:] if n.full_status]
+    assert bests and all(n.full_score is not None for n in bests)
+    monkeypatch.setattr(TE.search, "run_agent", TE.Agent(values=[2.0], families=["a"]))
+    ctl2 = TE._ctl(tmp_path / "b", launcher, max_iterations=1, search="greedy")
+    ctl2.cfg.confirm_mode = "auto"
+    ctl2.state.save_config(ctl2.cfg)
+    ctl2.run()
+    assert any(i["kind"] == "no_confirmation" for i in ctl2.incidents.all())

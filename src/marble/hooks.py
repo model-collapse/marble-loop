@@ -52,20 +52,58 @@ def check_read(payload: dict, max_bytes: int = MAX_READ_BYTES) -> str | None:
 
 
 _QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
-_DETACH_WORDS = re.compile(
-    r"(^|[\s;|&(`$])(nohup|setsid|disown|daemonize|start-stop-daemon|systemd-run|crontab|batch)\b"
-    r"|(^|[\s;|&(`$])at\s+(now|-f|-t|\d|midnight|noon|teatime|tomorrow)"
-    r"|\b(tmux\s+new(-session)?\b[^;&|]*\s-d\b|screen\s+-[a-zA-Z]*d[a-zA-Z]*m)"
-    r"|\b(docker|podman)\s+(run|start|compose\s+up|container\s+run)\b[^;&|]*\s(-d|--detach)\b")
+_DETACH_ANYWHERE = re.compile(r"(^|[\s;|&(`$])(nohup|setsid|disown|daemonize|start-stop-daemon)\b"
+                              r"|\b(tmux\s+new(-session)?\b[^;&|\n]*\s-d\b|screen\s+-[a-zA-Z]*d[a-zA-Z]*m)"
+                              r"|\b(docker|podman)\s+(run|start|compose\s+up|container\s+run)\b[^;&|\n]*\s(-d|--detach)\b")
+# commands that detach only when they ARE the command (not as an argument: `cat crontab.txt`, `--mode batch`)
+_DETACH_COMMANDS = {"at", "batch", "crontab", "systemd-run"}
 _BG_AMP = re.compile(r"(?<![&>|<0-9])&(?![&>])")   # a backgrounding '&' (not &&, 2>&1, &>, |&, <&)
 # Python that detaches (checked on the raw text: it usually sits inside a quoted -c or heredoc)
 _PY_DETACH = re.compile(r"start_new_session\s*=\s*True|preexec_fn\s*=\s*os\.setsid|\bos\.(fork|forkpty|setsid|"
                         r"daemon)\s*\(|\bos\.spawn\w*\s*\(\s*os\.P_NOWAIT|multiprocessing\.[\w.]*daemon")
 _SHELL_C = re.compile(r"\b(?:bash|sh|zsh|dash|ksh)\s+(?:-[a-zA-Z]+\s+)*-c\s+('([^']*)'|\"((?:\\.|[^\"\\])*)\")"
                       r"|\beval\s+('([^']*)'|\"((?:\\.|[^\"\\])*)\")")
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][\w]*)\1")
+_PY_HEREDOC = re.compile(r"\bpython[\d.]*\s+(?:-\w+\s+)*-\s*<<")
+
+
+def _split_heredocs(cmd: str) -> tuple[str, list[tuple[bool, str]]]:
+    """Remove heredoc bodies from the command text; return (command without bodies, [(is_python, body)]).
+    A heredoc body is data (an issue text, a file), not commands - except when it is fed to python/a shell."""
+    lines, out, bodies, i = cmd.split("\n"), [], [], 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        m = _HEREDOC.search(line)
+        i += 1
+        if m:
+            delim, body = m.group(2), []
+            while i < len(lines) and lines[i].strip() != delim:
+                body.append(lines[i])
+                i += 1
+            i += 1                                    # skip the delimiter line
+            bodies.append((bool(_PY_HEREDOC.search(line)), "\n".join(body)))
+    return "\n".join(out), bodies
+
+
+def _command_words(cmd: str) -> list[str]:
+    """First word of every simple command (after env assignments and sudo/exec/command)."""
+    out = []
+    for part in re.split(r"[;&|\n()`]|\$\(", cmd):
+        toks = part.strip().split()
+        while toks and (re.match(r"^\w+=", toks[0]) or toks[0] in ("sudo", "exec", "command", "nice", "env")):
+            toks = toks[1:]
+        if toks:
+            out.append(toks[0])
+    return out
 
 
 def _detaches(cmd: str, depth: int = 0) -> str | None:
+    cmd, bodies = _split_heredocs(cmd)
+    for is_py, body in bodies:                        # only code fed to an interpreter is inspected
+        m = _PY_DETACH.search(body) if is_py else None
+        if m:
+            return m.group(0)
     m = _PY_DETACH.search(cmd)
     if m:
         return m.group(0)
@@ -76,8 +114,11 @@ def _detaches(cmd: str, depth: int = 0) -> str | None:
             if r:
                 return r
     bare = _QUOTED.sub("''", cmd)
-    m = _DETACH_WORDS.search(bare) or _BG_AMP.search(bare)
-    return m.group(0).strip() if m else None
+    m = _DETACH_ANYWHERE.search(bare) or _BG_AMP.search(bare)
+    if m:
+        return m.group(0).strip()
+    hit = next((w for w in _command_words(bare) if w in _DETACH_COMMANDS), None)
+    return hit
 
 
 def check_bash(payload: dict) -> str | None:

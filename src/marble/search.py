@@ -186,9 +186,21 @@ class Controller:
             return None
         if m == "auto":
             m = "full" if "full" in self.spec.evaluate else None
-        if m is None or m == (self.cfg.eval_mode or self.spec.default_mode):
-            return None
-        return m
+            if m is None or m == (self.cfg.eval_mode or self.spec.default_mode):
+                return None
+            return m
+        # An explicit confirm_mode is honoured even when it equals the search's eval mode: the new best is then
+        # re-measured with confirm_repeats fresh evaluations (issue #2 side finding: this used to be a silent no-op).
+        return m if m in self.spec.evaluate else None
+
+    def _warn_no_confirmation(self) -> None:
+        if self.confirm_mode() is None and self.cfg.confirm_mode not in (None, "", "none", "off"):
+            msg = (f"new bests will NOT be re-measured: confirm_mode={self.cfg.confirm_mode!r} resolves to nothing on "
+                   f"this benchmark (modes: {sorted(self.spec.evaluate)}); set confirm_mode to "
+                   f"'{self.cfg.eval_mode or self.spec.default_mode}' with confirm_repeats >= 2 to confirm them")
+            self.log(f"  warning: {msg}")
+            if not any(i.get("kind") == "no_confirmation" for i in self.incidents.all()):
+                self.incidents.add(insp.Incident("no_confirmation", None, msg, action="warn"))
 
     def expected_eval_s(self, mode: str | None) -> float | None:
         """Expected duration of one eval in `mode`: the calibrated baseline duration (root node).
@@ -410,6 +422,7 @@ class Controller:
             self.log(f"\nStopped: {stop}")
             self.write_report(stop)
             return root
+        self._warn_no_confirmation()
         no_improve, it = 0, sum(1 for n in self.state.nodes() if n.kind != "root")
         stop = None
         while stop is None:

@@ -293,6 +293,10 @@ def cmd_run_plan(args) -> int:
     plan = R.make_plan(spec, hw=hw, calibration=cal, hours=args.hours, budget_usd=args.budget_usd, gpus=gpus,
                        past_costs=[c for c, _ in past], past_seconds=[t for _, t in past], analyze_s=analyze_s,
                        goal=args.goal or "", constraints=list(args.constraint or []), target=args.target)
+    if "full" not in spec.evaluate:
+        plan["markdown"] += ("\n## Confirmation\n- the benchmark has a single eval mode: new bests are not re-measured "
+                             "unless you set `run: {confirm_mode: " + spec.default_mode + ", confirm_repeats: 2}` in "
+                             "resources.yaml\n")
     from . import prices
     pdata = prices.load()
     slot = plan["resources"]["slots"][0]
