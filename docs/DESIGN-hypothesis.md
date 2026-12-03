@@ -1,6 +1,6 @@
 # Design: hypothesis goals — research values the optimizer cannot route around (issue #2)
 
-Status: draft for agreement · 2026-12-03 · case: `cases/2026-12-02-goal-drift-research-values/`
+Status: agreed design, not yet implemented · 2026-12-03 · case: `cases/2026-12-02-goal-drift-research-values/`
 
 ## 1. Problem and principle
 
@@ -111,11 +111,11 @@ the family ledger marks families as mechanism / scaffold. Advisory only — meas
 | 4 | `marble research from-run` (§7) |
 | 5 | integration tests: an agent that improves only the scaffold (must land on the open board, raise the drift alarm, leave the goal board empty); one that improves via X (attributed, goal-best); a sabotaging ablation path (blocked by the protected-switch check); the case's contract replayed |
 
-## 11. Open questions
+## 11. Decisions on the open questions (2026-12-03)
 
-1. Campaigns: should the lesson pool tag lessons from open-board candidates as out of scope (they spread the
-   cheap wins in the case), or exclude them from other trees' prompts?
-2. When no candidate is attributed by the end, should the run stop early (after N attribution failures) to save
-   budget, or keep searching until the budget ends?
-3. Multi-metric hypotheses (e.g. "labels enter the embedding" measured by a probe): a second gate of the same
-   form (`probe` mode with its own δ), or out of scope for v1?
+1. **Campaign lesson pool**: lessons from open-board candidates are still shared, but tagged "out of scope for the
+   hypothesis" in other trees' prompts, so planners know they do not serve the goal.
+2. **No attributed candidate for a long time**: raise needs_human (patrol state `drifting`) after N failed
+   attribution checks and keep searching; the human decides whether to stop, steer or widen.
+3. **Multi-metric hypotheses** (e.g. a linear-probe gate): not in v1; the contract leaves room for a list of gates
+   (`gates: [{mode: probe, delta: …}]`) so a probe gate can be added without changing the format.
