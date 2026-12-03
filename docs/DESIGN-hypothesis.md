@@ -1,6 +1,7 @@
 # Design: hypothesis goals — research values the optimizer cannot route around (issue #2)
 
-Status: agreed design, not yet implemented · 2026-12-03 · case: `cases/2026-12-02-goal-drift-research-values/`
+Status: agreed design; steps 1-3 implemented (contract, attribution + boards, drift alarm + goal-relative
+digests), steps 4-5 open · 2026-12-03 · case: `cases/2026-12-02-goal-drift-research-values/`
 
 ## 1. Problem and principle
 

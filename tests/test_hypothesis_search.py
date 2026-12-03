@@ -16,7 +16,8 @@ from marble.search import Controller
 EVAL = '''import json, os, sys
 sys.path.insert(0, os.getcwd())
 import mech, train
-score = 1.0 + train.BONUS + (0.0 if os.environ.get("MECH") == "off" else mech.contribution())
+always = getattr(mech, "always", lambda: 0.0)()     # code in the mechanism files that ignores the switch (a bypass)
+score = 1.0 + train.BONUS + always + (0.0 if os.environ.get("MECH") == "off" else mech.contribution())
 json.dump({"score": score}, open(sys.argv[1] + "/score.json", "w"))
 '''
 
@@ -110,3 +111,50 @@ def test_runs_without_a_hypothesis_are_unchanged(tmp_path, launcher, monkeypatch
     assert best.id == 2 and best.attributed is None and not any(
         e["type"] == "attribution" for e in ctl.state.events())
     assert "## Hypothesis" not in (ctl.dir / "report.md").read_text()
+
+
+def test_drift_alarm_when_improvements_do_not_touch_the_mechanism(tmp_path, launcher, monkeypatch):
+    agent = Writer([{"train.py": f"BONUS = {0.1 * (i + 1)}\n"} for i in range(4)])
+    monkeypatch.setattr(search, "run_agent", agent)
+    ctl = _ctl(tmp_path, launcher, bench(tmp_path, contribution=0.0, scaffold="open"), max_iterations=4)
+    ctl.run()
+    drift = [e for e in ctl.state.events() if e["type"] == "drift"]
+    assert len(drift) == 1 and "did not touch the mechanism" in drift[0]["reason"]
+    assert any(i["kind"] == "drift" and i["action"] == "needs human" for i in ctl.incidents.all())
+    from marble import patrol as P
+    t = next(t for t in P.patrol(ctl.dir.parent)["tasks"] if t["kind"] == "run")
+    assert t["state"] == "drifted" and t["needs_human"] and "drifted from its hypothesis" in t["detail"]
+    P.ack(ctl.dir)
+    assert not P.patrol(ctl.dir.parent)["needs_human"]
+
+
+def test_drift_alarm_when_mechanism_edits_bypass_the_mechanism(tmp_path, launcher, monkeypatch):
+    """Editing the mechanism FILES is not enough: here the gain sits in code the switch does not turn off."""
+    changes = [{"mech.py": f"def contribution():\n    return 0.0\ndef always():\n    return {0.1 * (i + 1)}\n"}
+               for i in range(4)]
+    monkeypatch.setattr(search, "run_agent", Writer(changes))
+    ctl = _ctl(tmp_path, launcher, bench(tmp_path, contribution=0.0), max_iterations=4)
+    best = ctl.run()
+    assert best.id == 1
+    nodes = ctl.state.nodes()[1:]
+    assert all(n.touches_mechanism == 1 and n.attributed == 0 for n in nodes)
+    drift = [e for e in ctl.state.events() if e["type"] == "drift"]
+    assert drift and "failed the attribution gate" in drift[0]["reason"]
+
+
+def test_live_drifting_run_needs_a_human_and_digests_are_goal_relative(tmp_path, launcher, monkeypatch):
+    agent = Writer([{"mech.py": "def contribution():\n    return 0.2\n"}, {"train.py": "BONUS = 0.5\n"}])
+    monkeypatch.setattr(search, "run_agent", agent)
+    ctl = _ctl(tmp_path, launcher, bench(tmp_path, scaffold="open"), max_iterations=2)
+    ctl.run()
+    from marble import patrol as P
+    from marble import progress as PG
+    f = PG.facts(ctl.dir)
+    line = PG.line(f, "r")
+    assert "goal best +" in line and "mechanism +" in line
+    best_texts = [e["text"] for e in PG.events(f, "r") if e["kind"] == "best"]
+    assert best_texts and "the mechanism is worth +20.0% in it" in best_texts[0]
+    ctl.state.event("drift", reason="test drift", basis=["open", 9])
+    procs = [{"pid": 999999, "role": "controller", "target": str(ctl.dir), "cmdline": "x"}]
+    st = P.run_state(ctl.dir, procs)
+    assert st["state"] == "drifting"

@@ -61,7 +61,8 @@ EMPTY_GRACE_S = 3600              # a run dir without events is 'starting' for t
 PATROL_RESTARTS = 2
 PATROL_STALL_KILLS = 2
 DONE, HUMAN, NOTHING, MAX_HOURS, ERROR, PROGRESS = 0, 3, 2, 4, 1, 5
-ACTIVE = ("progressing", "restarting", "stalled", "stalled_supervisor", "orphaned", "running", "paused", "empty")
+ACTIVE = ("progressing", "restarting", "stalled", "stalled_supervisor", "orphaned", "running", "paused", "empty",
+          "drifting")
 
 
 @dataclass
@@ -213,6 +214,10 @@ def run_state(run_dir: Path, procs: list[dict]) -> dict:
     info = {"controller": [p for p in ctrl if p > 0], "supervisor": [p for p in sup if p > 0], "events_age_s": ev_age,
             "stall_threshold_s": thr, "events": len(ev),
             "stop_reason": ev[last_stop].get("reason") if last_stop >= 0 else None}
+    prev_stop = max((i for i, t in enumerate(types[:last_stop]) if t == "run_stopped"), default=-1) if last_stop >= 0 else -1
+    drift = [e for e in ev[prev_stop + 1:] if e.get("type") == "drift"]     # since the current (or last) stretch began
+    if drift and not acked(run_dir):
+        info["drift"] = drift[-1].get("reason")
     if last_stop >= 0 and not later and not ctrl:
         try:
             from .report import not_a_result
@@ -222,10 +227,14 @@ def run_state(run_dir: Path, procs: list[dict]) -> dict:
             why = None
         if why:
             return {**info, "state": "failed_setup", "why": why}
+        if info.get("drift") and ev_age is not None and ev_age < RECENT_S:
+            return {**info, "state": "drifted"}
         return {**info, "state": "done"}
     if ctrl:
         if pause and pause[-1] == "paused":
             return {**info, "state": "paused"}
+        if info.get("drift"):
+            return {**info, "state": "drifting"}
         frozen = any(runlock.holder_status({"pid": p}) == psutil.STATUS_STOPPED for p in info["controller"])
         if (ev_age is not None and ev_age > thr) or (frozen and ev_age is not None and ev_age > MIN_STALL_S / 4):
             return {**info, "state": "stalled", "frozen": frozen}
@@ -401,7 +410,7 @@ def _epoch(path: Path) -> int:
 def _run_task(d: Path, procs: list[dict], fix: bool, live_runs: set[str], log) -> Task:
     s = run_state(d, procs)
     t = Task("run", str(d), s["state"], pids=s["controller"] + s["supervisor"])
-    if s["state"] in ("progressing", "restarting", "stalled", "stalled_supervisor", "paused"):
+    if s["state"] in ("progressing", "restarting", "stalled", "stalled_supervisor", "paused", "drifting"):
         live_runs.add(str(d))
     owner_x = _experiment_of(d)
     driver_owns = bool(owner_x and _driver_live(owner_x, procs))
@@ -423,6 +432,12 @@ def _run_task(d: Path, procs: list[dict], fix: bool, live_runs: set[str], log) -
             for pid in s["supervisor"]:
                 _kill_tree(pid, d)
             t.action = "kill stalled supervisor"
+    elif s["state"] == "drifted":
+        t.needs_human, t.detail = True, (f"finished, but drifted from its hypothesis: {s['drift']} — read the report's "
+                                         "Hypothesis section (goal board vs open board) before using the result")
+    elif s["state"] == "drifting":
+        t.needs_human, t.detail = True, (f"drifting from its hypothesis: {s['drift']} (still searching; steer with a "
+                                         "note, narrow the scope, or ack to continue)")
     elif s["state"] == "paused":
         t.detail = "paused by the operator"
         pa = s["events_age_s"] or 0

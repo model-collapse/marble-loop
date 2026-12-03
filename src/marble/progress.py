@@ -48,12 +48,14 @@ def facts(run_dir: Path) -> dict:
         spec = load_spec(cfg.benchmark)
         direction, key = spec.score.direction, spec.score.key
     except Exception:
-        direction, key = "maximize", "score"
+        spec, direction, key = None, "maximize", "score"
     root = nodes[0] if nodes else None
     best = st.best()
     cands = [n for n in nodes[1:] if n.finished]
     measured = [n for n in cands if n.status == "evaluated" and n.eval_status == "ok"]
     t0 = ev[0]["t"] if ev else time.time()
+    hyp = getattr(spec, "hypothesis", None)
+    open_b = st.open_best()
     stopped = next((e.get("reason") for e in reversed(ev) if e.get("type") == "run_stopped"), None)
     return {"dir": str(run_dir), "direction": direction, "key": key, "baseline": root.score if root else None,
             "best": best.score if best else None, "best_node": best.id if best else None,
@@ -64,7 +66,11 @@ def facts(run_dir: Path) -> dict:
             "confirmed": [n.id for n in nodes[1:] if n.full_status == "ok" and n.full_score is not None],
             "spent": st.total_cost(), "budget": cfg.budget_usd, "elapsed_h": (time.time() - t0) / 3600,
             "wall_h": cfg.wall_hours, "evaluated": [(n.id, n.eval_status) for n in cands if n.eval_status],
-            "stopped": stopped}
+            "stopped": stopped, "hypothesis": hyp is not None,
+            "best_delta": best.attr_delta if best else None,
+            "deltas": {n.id: n.attr_delta for n in nodes if n.attr_delta is not None},
+            "open_rel": _rel(direction, root.score if root else None, open_b.score) if (open_b and hyp is not None
+                        and (not best or open_b.id != best.id)) else None}
 
 
 def events(f: dict, name: str) -> list[dict]:
@@ -75,9 +81,11 @@ def events(f: dict, name: str) -> list[dict]:
         out.append({"kind": "first", "key": f"first|{f['first']}",
                     "text": f"{name}: first measured candidate (node #{f['first']}): the candidate path works"})
     for node, score in f["bests"]:
+        d = f.get("deltas", {}).get(node)
         out.append({"kind": "best", "key": f"best|{node}",
                     "text": f"{name}: new best node #{node} {f['key']}={score:.6g} "
-                            f"({pct(_rel(f['direction'], f['baseline'], score))} vs baseline)"})
+                            f"({pct(_rel(f['direction'], f['baseline'], score))} vs baseline)"
+                            + (f"; the mechanism is worth {d:+.1%} in it" if d is not None else "")})
     for node in f["confirmed"]:
         out.append({"kind": "confirmed", "key": f"confirmed|{node}",
                     "text": f"{name}: best node #{node} confirmed by its confirmation evaluation"})
@@ -99,6 +107,10 @@ def events(f: dict, name: str) -> list[dict]:
 
 def line(f: dict, name: str) -> str:
     pct = "" if f["rel"] is None else f" best {f['rel'] * 100:+.1f}%"
+    if f.get("hypothesis"):
+        pct = (" goal best: none attributed yet" if f["best_delta"] is None else
+               f" goal best {f['rel'] * 100:+.1f}% (mechanism {f['best_delta'] * 100:+.1f}%)") + (
+            f"; open board {f['open_rel'] * 100:+.1f}% (does not count)" if f.get("open_rel") is not None else "")
     return (f"{name}:{pct} ({f['measured']}/{f['attempted']} measured) · ${f['spent']:.2f}/{f['budget']:g} · "
             f"{f['elapsed_h'] * 60:.0f} min" + (" · stopped" if f["stopped"] else ""))
 

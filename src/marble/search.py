@@ -485,6 +485,7 @@ class Controller:
                 stop = str(e)
                 break
             last = self.state.nodes()[-1]
+            self._drift_check()
             cfg_err = self._config_error()
             if cfg_err:
                 self.incidents.add(insp.Incident("config_error", last.id, cfg_err, action="stop run"))
@@ -511,6 +512,38 @@ class Controller:
                 wake.notify(self.dir, "run finished (its supervisor had died)", f"stop reason: {stop}")
             except Exception as e:
                 self.log(f"wake failed: {e}")
+
+    DRIFT_N = 3
+
+    def _drift_check(self) -> None:
+        """Hypothesis runs: raise a drift alarm (needs a human; the run keeps searching) when the last DRIFT_N
+        open-board improvements did not touch the mechanism, or the last DRIFT_N attribution checks all failed
+        (docs/DESIGN-hypothesis.md §6). Once per episode: the basis (node ids) is recorded with the event."""
+        if self.spec.hypothesis is None:
+            return
+        ev = self.state.events()
+        k = self.DRIFT_N
+        opens = [e["node"] for e in ev if e.get("type") == "new_open_best"][-k:]
+        atts = [e for e in ev if e.get("type") == "attribution"][-k:]
+        reason, basis = None, None
+        if len(opens) == k and all(not (self.state.get(n).touches_mechanism or 0) for n in opens):
+            reason, basis = (f"the last {k} improvements did not touch the mechanism "
+                             f"({', '.join(self.spec.hypothesis.mechanism)}): nodes {opens}"), ("open", tuple(opens))
+        elif len(atts) == k and not any(e.get("attributed") for e in atts):
+            ds = ", ".join("n/a" if e.get("delta") is None else f"{e['delta']:+.1%}" for e in atts)
+            reason, basis = (f"the last {k} candidates that beat the goal's best failed the attribution gate "
+                             f"(mechanism worth {ds}; δ {self.spec.hypothesis.delta:.1%})"), (
+                "attr", tuple(e["node"] for e in atts))
+        if not reason:
+            return
+        key = (basis[0],) + basis[1]
+        prev = [e.get("basis") or [] for e in ev if e.get("type") == "drift" and (e.get("basis") or [None])[0] == basis[0]]
+        if prev and min(basis[1]) <= max(prev[-1][1:] or [0]):
+            return                     # same episode: remind only after DRIFT_N further such candidates
+        self.state.event("drift", reason=reason, basis=list(key))
+        self.incidents.add(insp.Incident("drift", None, reason + " — the search is drifting away from the hypothesis; "
+                                         "steer (marble_control note), narrow the scope, or accept", action="needs human"))
+        self.log(f"    DRIFT: {reason}")
 
     def _touches_mechanism(self, parent: Node, node: Node) -> bool:
         if not (parent.sha and node.sha and parent.sha != node.sha):

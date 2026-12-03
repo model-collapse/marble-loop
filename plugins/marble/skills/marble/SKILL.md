@@ -168,7 +168,14 @@ Progress (exit 5) is reported for the first measured candidate, new bests, 3 fai
 stopping while others continue (`--wake-on` to change, e.g. `--wake-on first,best,confirmed,budget,heartbeat=60m`,
 or `none`); non-urgent events are coalesced and at most every `--min-interval` (15 min). Then:
 - exit 5: post a short update to the user (3-5 lines: per run/tree best vs baseline, what changed, spend vs
-  budget; say plainly if candidates are failing), then **re-arm the same watcher command** right away.
+  budget; say plainly if candidates are failing), then **re-arm the same watcher command** right away. For a
+  hypothesis run lead with the *goal* best and what the mechanism is worth in it; mention open-board gains only as
+  "out of scope, does not count".
+- a run in state `drifting` / `drifted` (hypothesis runs): recent wins did not touch the mechanism, or failed the
+  attribution gate. Tell the user plainly that the search is moving away from the question, show which changes
+  won, and offer: steer (`marble_control` note on what to try with the mechanism), narrow the scope, stop, or
+  accept and continue (`marble patrol --ack <run> --note "<decision>"`). Never report drifting gains as progress
+  on the hypothesis.
 - exit 0: `marble patrol --all`, report each task's outcome (`/marble report`), and say what finished.
 - exit 3: show each *needs human* item with its detail and ask the user what to do; do not guess. A finished
   run marked `failed_setup` (configuration error, or most candidates failed before being measured) is **not a
