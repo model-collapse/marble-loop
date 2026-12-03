@@ -570,6 +570,27 @@ def cmd_research_deviate(args) -> int:
     return 0
 
 
+def cmd_research_from_run(args) -> int:
+    from . import paired
+    run = Path(args.run)
+    rdir = Path(args.dir) if args.dir else Path("research") / run.resolve().name
+    rec = paired.propose(run, rdir, seeds=args.seeds, alpha=args.alpha)
+    n = rec["numbers"]
+    print(f"proposal {rec['id']}: paired test, {n['seeds_per_arm']} seeds per arm ({n['runs']} evaluations, "
+          f"≈ {n['eval_hours']:.1f} h machine time, no Claude calls), MDE {n['mde_log']:.3f} log")
+    for w in rec["warnings"]:
+        print(f"  ⚠ {w}")
+    print(f"  details: {rdir / 'proposals' / rec['id'] / 'proposal.md'}\n"
+          f"pre-register it with `marble research approve {rdir} {rec['id']}`, then `marble research run {rdir} "
+          f"{rec['id']}` (only with the user's OK)")
+    return 0
+
+
+def cmd_research_paired_exec(args) -> int:
+    from . import paired
+    return paired.execute(Path(args.dir), args.experiment)
+
+
 def cmd_research_scope(args) -> int:
     m = _research(args).set_scope(benchmarks=args.benchmarks.split(",") if args.benchmarks else None,
                                   budget_usd=args.budget_usd, approve_below_usd=args.approve_below_usd, scope=args.scope)
@@ -1013,6 +1034,16 @@ def build_parser() -> argparse.ArgumentParser:
         sp = rsh.add_parser(name)
         sp.add_argument("dir")
         sp.set_defaults(func=fn)
+    fr = rsh.add_parser("from-run", help="propose the pre-registered paired test (verdict) for a hypothesis run")
+    fr.add_argument("run")
+    fr.add_argument("--dir", help="research directory (default research/<run name>)")
+    fr.add_argument("--seeds", type=int, help="seeds per arm (default: from the run's noise and delta)")
+    fr.add_argument("--alpha", type=float, default=0.05)
+    fr.set_defaults(func=cmd_research_from_run)
+    px = rsh.add_parser("_paired")
+    px.add_argument("dir")
+    px.add_argument("experiment")
+    px.set_defaults(func=cmd_research_paired_exec)
     sc = rsh.add_parser("scope", help="set the benchmark allowlist, budget and approval threshold")
     sc.add_argument("dir")
     sc.add_argument("--benchmarks", help="comma-separated benchmark directories the Director may use")

@@ -174,7 +174,7 @@ def insensitive_eval(nodes, k: int = 3) -> str | None:
     return None
 
 
-def hypothesis_section(cfg, nodes, ev, best, score_key) -> list[str]:
+def hypothesis_section(cfg, nodes, ev, best, score_key, run_dir: Path | None = None) -> list[str]:
     """Goal-relative reporting (docs/DESIGN-hypothesis.md §5-6): the goal board first, the open board apart."""
     try:
         from .spec import load_spec
@@ -196,6 +196,8 @@ def hypothesis_section(cfg, nodes, ev, best, score_key) -> list[str]:
          f"- **goal best (counts): node #{best.id}, {score_key} {_fmt(best.score)} ({pct(rel(best))} vs baseline)"
          + (f", mechanism worth {pct(best.attr_delta)}**" if best.id != root.id else " — no attributed candidate yet**"),
          f"- attribution checks: {len(checks)}, passed {passed}"]
+    L.append(f"- verdict: not from this search (selecting the best inflates Δ) — propose the pre-registered paired "
+             f"test with `marble research from-run {run_dir or '<run>'}`")
     if ob and ob.id != best.id:
         L.append(f"- open board best (does NOT count for the hypothesis): node #{ob.id}, {score_key} {_fmt(ob.score)} "
                  f"({pct(rel(ob))} vs baseline), mechanism worth {pct(ob.attr_delta) if ob.attr_delta is not None else 'not measured'}")
@@ -232,7 +234,7 @@ def build_report(run_dir: Path, score_key: str | None = None, stop: str | None =
          f"- baseline: {score_key} = {_fmt(root.score)}",
          f"- **best: node #{best.id}, {score_key} = {_fmt(best.score)}**"
          + (f" (confirmation eval: {_fmt(best.full_score)})" if best.full_score is not None else ""), ""]
-    L += hypothesis_section(cfg, nodes, ev, best, score_key)
+    L += hypothesis_section(cfg, nodes, ev, best, score_key, run_dir)
     # best path
     path, cur = [], best
     while cur is not None:

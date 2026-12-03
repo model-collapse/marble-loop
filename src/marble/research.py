@@ -226,6 +226,18 @@ class Research:
     def run(self, eid: str) -> int:
         plan = self.load_plan(eid)
         self._check_frozen(eid)
+        if plan.get("kind") == "paired_eval":             # the verdict of a hypothesis run (marble.paired)
+            out = Path(plan["sources"][0]["dir"])
+            if (out / "results.json").exists():
+                raise ResearchError(f"{out} already has results")
+            from . import job
+            d = job.start([sys.executable, "-m", "marble.cli", "research", "_paired", str(self.dir), eid],
+                          name=eid, root=out.parent)
+            self.db.execute("UPDATE experiments SET status='running' WHERE id=?", (eid,))
+            self.db.commit()
+            print(f"started the paired test as a tracked job: {d} (results in {out}); the session is woken when it "
+                  f"ends; then `marble research analyze {self.dir} {eid}`")
+            return 0
         if not plan.get("experiment") or len(plan.get("sources", [])) < 1:
             raise ResearchError("plan has no experiment spec / output source to run")
         out = self._resolve(plan["sources"][0]["dir"])
@@ -254,7 +266,9 @@ class Research:
                 out = self._resolve(self.load_plan(e["id"])["sources"][0]["dir"])
             except (OSError, KeyError, IndexError):
                 continue
-            if (out / "results.json").exists() and not runlock.holder(out, "driver"):
+            res = out / "results.json"
+            partial = res.exists() and json.loads(res.read_text()).get("partial")
+            if res.exists() and not partial and not runlock.holder(out, "driver"):
                 self.db.execute("UPDATE experiments SET status='ran' WHERE id=?", (e["id"],))
             elif not runlock.holder(out, "driver") and (out / "driver.json").exists():
                 self.db.execute("UPDATE experiments SET status='driver stopped' WHERE id=?", (e["id"],))

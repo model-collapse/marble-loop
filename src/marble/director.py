@@ -370,7 +370,10 @@ class Director:
         if rec["status"] != "proposed":
             raise ResearchError(f"proposal {pid} is {rec['status']}: " + "; ".join(rec["errors"]) if rec["errors"]
                                 else f"proposal {pid} is {rec['status']}")
-        errs, warns, num = self.validate(rec["proposal"])      # re-check: budget may have changed
+        if rec.get("kind") == "paired_eval":                   # written by `research from-run`, not the Director
+            errs, warns = [], list(rec.get("warnings") or [])
+        else:
+            errs, warns, num = self.validate(rec["proposal"])  # re-check: budget may have changed
         if errs:
             raise ResearchError("; ".join(errs))
         reg = self.r.register(self.dir / pid / "plan.yaml",

@@ -176,6 +176,13 @@ or `none`); non-urgent events are coalesced and at most every `--min-interval` (
   won, and offer: steer (`marble_control` note on what to try with the mechanism), narrow the scope, stop, or
   accept and continue (`marble patrol --ack <run> --note "<decision>"`). Never report drifting gains as progress
   on the hypothesis.
+
+When a hypothesis run ends, the search's numbers are not the verdict (picking the best of many candidates inflates
+Δ). Propose the verdict: `marble research from-run runs/<name>` writes a pre-registered paired test (the goal-best
+recipe vs. its ablated twin, fresh seeds, seeds-per-arm from the measured noise) with its cost in evaluations; show
+`proposal.md`, and only with the user's OK run `marble research approve <dir> <id>` and `marble research run <dir>
+<id>` (a tracked job that wakes the session). Then `marble research analyze <dir> <id>` gives supported / refuted /
+inconclusive; report that verdict, not the search's best.
 - exit 0: `marble patrol --all`, report each task's outcome (`/marble report`), and say what finished.
 - exit 3: show each *needs human* item with its detail and ask the user what to do; do not guess. A finished
   run marked `failed_setup` (configuration error, or most candidates failed before being measured) is **not a
