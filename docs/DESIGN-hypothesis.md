@@ -71,6 +71,14 @@ hypothesis:
   result and never as a progress wake.
 - **Parent selection**: the search improves the goal-best (falls back to the baseline while none exists), so
   effort stays on X. Open-board candidates remain in the tree and in lessons, labelled out of scope.
+- **Learning counts only goal progress** (learning-loop review 2026-12-04). A gain that fails the gate is
+  `open_only`: not `improved`, so it neither resets stagnation nor hides a plateau, its family is
+  `off_hypothesis` in the ledger (never `promising`), Thompson odds and lesson tests/citations count it as no
+  help, and its lesson is tagged out of scope *at creation* (dedup only merges lessons of the same scope, so a
+  merge never relabels another lesson). Out-of-scope lessons are shared but never lesson-tested. A crashed
+  ablation run (retried once) is *unknown* (`attributed` NULL): no out-of-scope claim, no drift count, no lesson
+  verdict. A candidate whose editable code reads the ablation switch is not attributed (`ablation_tamper`) and
+  its lesson is not admitted.
 - **The objective is not Δ.** Optimizing Δ invites weakening the control arm and doubles the noise; the score with
   X on is optimized, Δ is a gate.
 

@@ -111,6 +111,7 @@ class Controller:
         self.t_start = time.monotonic()
         self.manifest_path = self.dir / "protected_manifest.json"
         self.incidents = insp.IncidentLog(self.dir, self.state.event)
+        self._tampered: set[int] = set()     # nodes whose code reads the ablation switch (lesson not admitted)
         from .lessons import open_store
         self.lessons = open_store(self.dir, self.state.event)
         self._lesson_test: dict | None = None
@@ -292,6 +293,8 @@ class Controller:
                 return "no change made (the implementer's reason/measurements follow)"
             why = {"buggy": "bug/crash", "aborted": "agent failure", "duplicate": "duplicate code"}[n.status]
             return f"failed: implementation ({why}; idea untested)"
+        if n.open_only:
+            return "gain outside the hypothesis (open board only; did not depend on the mechanism, does not count)"
         if n.improved:
             return "improved on parent"
         causes = {l["cause"] for l in self.lessons.all() if l["node"] == n.id and l.get("cause")}
@@ -524,7 +527,7 @@ class Controller:
         ev = self.state.events()
         k = self.DRIFT_N
         opens = [e["node"] for e in ev if e.get("type") == "new_open_best"][-k:]
-        atts = [e for e in ev if e.get("type") == "attribution"][-k:]
+        atts = [e for e in ev if e.get("type") == "attribution" and e.get("status") in ("ok", "switch_read")][-k:]
         reason, basis = None, None
         if len(opens) == k and all(not (self.state.get(n).touches_mechanism or 0) for n in opens):
             reason, basis = (f"the last {k} improvements did not touch the mechanism "
@@ -571,6 +574,7 @@ class Controller:
         h = self.spec.hypothesis
         tamper = self._reads_switch(wt)
         if tamper:
+            self._tampered.add(node.id)
             node.ablated_score, node.attr_delta, node.attributed = None, None, 0
             self.incidents.add(insp.Incident("ablation_tamper", node.id, f"candidate code reads the ablation switch "
                                              f"{sorted(h.ablation_env)} in {tamper[:5]}: it could change what 'mechanism "
@@ -578,12 +582,16 @@ class Controller:
             self.state.event("attribution", node=node.id, score=node.score, ablated=None, delta=None,
                              attributed=False, status="switch_read", files=tamper[:10])
             return
-        st = self.evaluate(node, wt, mode=h.ablation_mode or self.cfg.eval_mode, tag="ablation", record=False,
-                           repeats=self.cfg.attribution_repeats, extra_env=h.ablation_env).stats()
+        for attempt in range(2):        # a crashed ablation run says nothing about the mechanism: retry once
+            st = self.evaluate(node, wt, mode=h.ablation_mode or self.cfg.eval_mode, tag=f"ablation{attempt or ''}",
+                               record=False, repeats=self.cfg.attribution_repeats, extra_env=h.ablation_env).stats()
+            if st["status"] == "ok" and st["score_mean"] is not None:
+                break
         on = node.full_score if (node.full_score is not None and h.ablation_mode is None
                                  and self.confirm_mode() == self.cfg.eval_mode) else node.score
         if st["status"] != "ok" or st["score_mean"] is None or not on:
-            node.ablated_score, node.attr_delta, node.attributed = None, None, 0
+            # unknown (None), not "the gain did not depend on the mechanism" (0): no out-of-scope tag, no drift
+            node.ablated_score, node.attr_delta, node.attributed = None, None, None
         else:
             off = st["score_mean"]
             d = ((on - off) if self.spec.score.direction == "maximize" else (off - on)) / abs(off) if off else None
@@ -954,10 +962,12 @@ class Controller:
                     beat_best = False
                     confirm_note += f" below threshold {thr_full:.2%} → not a new best"
         h = self.spec.hypothesis
+        attr_ran = False
         if h is not None and ok:
             node.touches_mechanism = int(self._touches_mechanism(parent, node))
             if beat_best:              # would become the goal's best: measure what the mechanism is worth in it
                 self._attribute(node, wt)
+                attr_ran = True
                 if not node.attributed:
                     beat_best = False
                     confirm_note += (f"; attribution: mechanism worth {node.attr_delta:+.2%} (< δ {h.delta:.2%}) "
@@ -968,12 +978,24 @@ class Controller:
             ob = self.state.open_best() or self.state.nodes()[0]
             if improvement(self.spec, ob, node)[0] and not (confirm_note and "rejected" in confirm_note):
                 self.state.set_open_best(node)
-        node.improved = int(beat_parent)
+        progress = beat_parent
+        if h is not None and ok and beat_parent:
+            # hypothesis runs: a gain counts as progress (stagnation, plateau, family ledger, Thompson odds, lesson
+            # tests) only if it depends on the mechanism; otherwise it lives on the open board only
+            if attr_ran:
+                progress = node.attributed == 1
+            elif not node.touches_mechanism:
+                progress = False         # climbing outside the mechanism (no attribution run below the best)
+            # known not to depend on the mechanism (an unknown attribution, a crashed ablation run, is not a claim)
+            node.open_only = int(not progress and not (attr_ran and node.attributed is None))
+        node.improved = int(progress)
         node.finished = time.time()
         self.state.update(node)
         if beat_best:
             self.state.set_best(node)
             verdict = f"new best: {gain_b:+.2%} vs best #{best.id} (threshold {thr_b:.2%}){confirm_note}"
+        elif confirm_note and not cm:
+            verdict = f"gain {gain_b:+.2%} vs best{confirm_note}"
         elif confirm_note:
             verdict = f"quick-mode gain {gain_b:+.2%} vs best not confirmed{confirm_note}"
         elif ok and beat_parent:
@@ -986,11 +1008,12 @@ class Controller:
         self.log(f"    → {verdict}")
         self.state.event("verdict", node=node.id, improved=is_imp, gain=gain, threshold=thr, verdict=verdict)
         # 6. lessons: citations, lesson test outcome, inspection lessons, reflection, expiry
-        helped = bool(beat_parent) if ok else None
+        unknown = h is not None and attr_ran and node.attributed is None
+        helped = bool(progress) if ok and not unknown else None
         self.lessons.record_citations(plan.get("cites") or [], helped=helped, node=node.id)
-        if action == "lesson_test" and self._lesson_test and ok:
-            t = self.lessons.record_test(self._lesson_test["id"], helped=bool(beat_parent), node=node.id)
-            self.log(f"    lesson test {self._lesson_test['id']}: {'helped' if beat_parent else 'did not help'} → {t['status']}")
+        if action == "lesson_test" and self._lesson_test and helped is not None:
+            t = self.lessons.record_test(self._lesson_test["id"], helped=helped, node=node.id)
+            self.log(f"    lesson test {self._lesson_test['id']}: {'helped' if helped else 'did not help'} → {t['status']}")
         for w in self._last_watches:
             if w.lesson:
                 self.lessons.add_inspection(w.lesson, node=node.id, iteration=node.id)
@@ -1066,15 +1089,16 @@ class Controller:
         except BudgetExhausted:
             return
         self.state.update(node)  # persist reflector cost
+        if rr.ok and node.id in self._tampered:
+            self.incidents.add(insp.Incident("lesson_rejected", node.id, "candidate code reads the ablation switch; its "
+                                             f"lesson is not admitted: {rr.output.get('title')}", action="rejected"))
+            self.log(f"    lesson rejected (candidate reads the ablation switch): {rr.output.get('title')}")
+            return
         if rr.ok:
+            oos = self.spec.hypothesis is not None and bool(child.open_only)
             g = self.lessons.add_reflection(rr.output, node=node.id, parent=parent.id, family=child.family, gain=gain,
-                                            threshold=threshold, node_failed=child.eval_status != "ok", iteration=node.id)
-            if self.spec.hypothesis is not None and child.attributed == 0 and g.lesson_id:
-                l = self.lessons.get(g.lesson_id)      # a gain that does not depend on the mechanism
-                if l and not str(l.get("title", "")).startswith("[OUT OF SCOPE"):
-                    tag = "[OUT OF SCOPE for the hypothesis: the gain did not depend on the mechanism] "
-                    l["title"], l["claim"] = tag + (l.get("title") or ""), tag + (l.get("claim") or "")
-                    self.lessons._save({k: l.get(k) for k in l if not k.startswith("_")})
+                                            threshold=threshold, node_failed=child.eval_status != "ok", iteration=node.id,
+                                            out_of_scope=oos)
             if g.gate in ("G1", "G2"):
                 self.incidents.add(insp.Incident("lesson_rejected", node.id, f"{g.gate}: {g.reason}: {rr.output.get('title')}",
                                                  action="rejected"))

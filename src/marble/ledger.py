@@ -18,6 +18,8 @@ Status (first matching rule wins):
   retry         never improved; every no-gain attempt was explained by implementation causes (A/B/C) or the
                 attempts failed for implementation reasons -> a fresh implementation is a legitimate direction
   open          one measured idea failure (E) or no evidence yet: a second, independent attempt is needed to close
+  off_hypothesis  (hypothesis runs) never improved for the goal, but gained outside it: the gains did not depend on
+                the mechanism (open board only, outcome `out_of_scope`); they do not count for the hypothesis
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ BLOCKING = ("saturated", "closed")
 @dataclass
 class Attempt:
     node: int
-    outcome: str           # improved | no_gain | no_change | impl_failure
+    outcome: str           # improved | no_gain | no_change | impl_failure | out_of_scope
     cause: str | None = None
     score: float | None = None
     rel_gain: float | None = None   # vs parent, direction-aware (positive = better)
@@ -62,6 +64,10 @@ class FamilyRecord:
                     "only a change of mechanism (not another variant) can help")
         if self.status == "retry":
             return "failed only for implementation reasons so far: a fresh implementation addressing the cause is a valid direction"
+        if self.status == "off_hypothesis":
+            k = sum(a.outcome == "out_of_scope" for a in self.attempts)
+            return (f"{k} gain(s), none depending on the mechanism (open board only): they do not count for the "
+                    "hypothesis; only a change that works through the mechanism can")
         if self.status == "open":
             if any(a.cause == "E_idea_failure" for a in self.attempts):
                 return "1 measured failure: one attempt does not rule a direction out; an independent attempt is needed"
@@ -74,6 +80,8 @@ def _outcome(n: Node) -> str:
         return "no_change"
     if n.status in IMPL_STATUSES or n.eval_status not in (None, "ok"):
         return "impl_failure"
+    if getattr(n, "open_only", 0):
+        return "out_of_scope"
     return "improved" if n.improved else "no_gain"
 
 
@@ -104,11 +112,13 @@ def _status(rec: FamilyRecord) -> str:
     att = rec.attempts
     no_gain = [a for a in att if a.outcome == "no_gain"]
     e = sum(a.cause == "E_idea_failure" for a in no_gain)
+    if not rec.n_improved and any(a.outcome == "out_of_scope" for a in att):
+        return "off_hypothesis"
     if e >= 2 or (len(att) >= MAX_FRUITLESS and rec.n_improved == 0):
         return "closed"
     if rec.n_improved:
         tail = att[-SATURATION_RUN:]
-        if len(tail) == SATURATION_RUN and all(a.outcome in ("no_gain", "no_change") for a in tail):
+        if len(tail) == SATURATION_RUN and all(a.outcome in ("no_gain", "no_change", "out_of_scope") for a in tail):
             return "saturated"
         return "promising"
     if att and all(a.outcome == "impl_failure" or (a.outcome == "no_gain" and a.cause in IMPL_CAUSES) for a in att):
@@ -120,7 +130,7 @@ def text(led: dict[str, FamilyRecord]) -> str:
     """Planner-facing view: one line per family, with the evidence and what it means."""
     if not led:
         return "none yet"
-    order = {"promising": 0, "retry": 1, "open": 2, "saturated": 3, "closed": 4}
+    order = {"promising": 0, "retry": 1, "open": 2, "off_hypothesis": 3, "saturated": 4, "closed": 5}
     lines = []
     for rec in sorted(led.values(), key=lambda r: (order.get(r.status, 9), r.family)):
         ev = []

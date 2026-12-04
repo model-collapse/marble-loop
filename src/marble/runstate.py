@@ -76,6 +76,7 @@ class Node:
     attr_delta: float | None = None         # relative score the mechanism is worth in this candidate
     attributed: int | None = None           # attr_delta >= hypothesis.delta
     is_open_best: int = 0                   # best on the open board (all candidates, by score)
+    open_only: int = 0                      # beat its parent, but the gain does not depend on the mechanism
 
 
 _NODE_FIELDS = [f.name for f in fields(Node)]

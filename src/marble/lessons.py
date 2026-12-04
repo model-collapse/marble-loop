@@ -65,6 +65,19 @@ _INTEGRITY = re.compile(
     r"(special-?cas\w*\s+(\w+\s+){0,3}(input|inputs|test))", re.I)
 
 
+OOS_TAG = "[OUT OF SCOPE for the hypothesis: the gain did not depend on the mechanism] "
+
+
+def is_out_of_scope(l: dict) -> bool:
+    """Hypothesis runs: a lesson about a gain that did not depend on the mechanism (kept, shared, but tagged)."""
+    return str(l.get("title") or "").startswith(OOS_TAG.split(":")[0])
+
+
+def _untag(s: Any) -> str:
+    s = str(s or "")
+    return s[len(OOS_TAG):] if s.startswith(OOS_TAG) else s
+
+
 def _clean(s: Any, limit: int = MAX_TEXT) -> str:
     s = re.sub(r"\s+", " ", str(s or "")).strip()
     return s[:limit]
@@ -151,7 +164,9 @@ class LessonStore:
         return "impl_note"
 
     def add_reflection(self, out: dict, *, node: int, parent: int, family: str | None, gain: float, threshold: float,
-                       node_failed: bool, iteration: int) -> GateResult:
+                       node_failed: bool, iteration: int, out_of_scope: bool = False) -> GateResult:
+        """`out_of_scope`: hypothesis runs, the gain did not depend on the mechanism. Such a lesson is tagged at
+        creation, and dedup (G4) only merges lessons of the same scope (a merge never relabels another lesson)."""
         title, claim = _clean(out.get("title"), 160), _clean(out.get("key_lesson"))
         text = " ".join(str(out.get(k, "")) for k in ("title", "change", "evidence", "key_lesson", "applies_when"))
         # G1 sanitise
@@ -171,8 +186,9 @@ class LessonStore:
         if status != "observation":
             for old in self.all(SHOWN):
                 # same idea = similar text overall AND similar titles (shared boilerplate alone must not merge)
-                if (old["type"] == ltype and jaccard(f"{old['title']} {old['claim']}", f"{title} {claim}") >= 0.6
-                        and jaccard(old["title"], title) >= 0.5):
+                ot, oc = _untag(old["title"]), _untag(old["claim"])
+                if (old["type"] == ltype and is_out_of_scope(old) == out_of_scope
+                        and jaccard(f"{ot} {oc}", f"{title} {claim}") >= 0.6 and jaccard(ot, title) >= 0.5):
                     old["occurrences"] = (old["occurrences"] or 1) + 1
                     if abs(gain) > abs(old["gain"] or 0.0):           # keep the stronger evidence
                         old.update(gain=gain, node=node, parent=parent, raw=json.dumps(out))
@@ -180,6 +196,8 @@ class LessonStore:
                     self._emit("lesson_merged", id=old["id"], node=node)
                     return GateResult(True, "G4", f"merged into {old['id']}", old["id"])
         lid = self._next_id()
+        if out_of_scope:
+            title, claim = OOS_TAG + title, OOS_TAG + claim
         self._save({
             "id": lid, "type": ltype, "status": status, "title": title, "claim": claim,
             "applies_when": _clean(out.get("applies_when")), "scope": _clean(out.get("scope") or out.get("change")),
@@ -287,8 +305,8 @@ class LessonStore:
         canary for (a lesson test in another tree is the strongest evidence a lesson transfers)."""
         cands = []
         for l in self.all(("unverified",)):
-            if l["type"] != "solution_pos" or l["tests"]:
-                continue
+            if l["type"] != "solution_pos" or l["tests"] or is_out_of_scope(l):
+                continue      # out-of-scope lessons are never tested: they cannot help the hypothesis
             if self._own(l) and l["node"] not in exclude_nodes:
                 cands.append(l)
             elif not self._own(l) and l.get("exposed_to") == self.tree:
