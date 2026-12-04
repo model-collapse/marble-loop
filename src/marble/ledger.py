@@ -11,7 +11,9 @@ Per family (canonical labels from policy.canonical_family):
                 edit) | impl_failure (bug, crash, agent failure, duplicate)
   causes        reflector causes of the no-gain attempts (A/B/C = implementation, D = noise, E = idea failure)
 Status (first matching rule wins):
-  closed        >= 2 no-gain attempts with cause E, or >= MAX_FRUITLESS attempts and never improved
+  closed        >= 2 no-gain attempts with cause E since the family's last improvement (E only from shared
+                idea-failure lessons, not from failures scoped to one implementation), or >= MAX_FRUITLESS
+                measured (evaluated, no-gain) attempts and never improved; reopened by revival probes
   saturated     improved before, but the last SATURATION_RUN attempts gave no gain / no change: variants at this
                 level are exhausted -> change the mechanism, not the variant
   promising     improved at least once
@@ -38,7 +40,7 @@ BLOCKING = ("saturated", "closed")
 @dataclass
 class Attempt:
     node: int
-    outcome: str           # improved | no_gain | no_change | impl_failure | out_of_scope
+    outcome: str           # improved | no_gain | no_change | impl_failure | out_of_scope | started
     cause: str | None = None
     score: float | None = None
     rel_gain: float | None = None   # vs parent, direction-aware (positive = better)
@@ -57,8 +59,10 @@ class FamilyRecord:
 
     def reason(self) -> str:
         if self.status == "closed":
-            e = sum(a.cause == "E_idea_failure" for a in self.attempts if a.outcome == "no_gain")
-            return (f"{e} measured idea failures" if e >= 2 else f"{len(self.attempts)} attempts, never improved")
+            e = sum(a.cause == "E_idea_failure" for a in _since_last_improvement(self.attempts) if a.outcome == "no_gain")
+            n = sum(a.outcome == "no_gain" for a in self.attempts)
+            return (f"{e} measured idea failures" + (" since its last improvement" if self.n_improved else "")
+                    if e >= 2 else f"{n} measured attempts, never improved")
         if self.status == "saturated":
             return (f"last {SATURATION_RUN} attempts gave no gain or no change: variants at this level are exhausted; "
                     "only a change of mechanism (not another variant) can help")
@@ -99,7 +103,10 @@ def build(nodes: list[Node], families: dict[int, str], causes: dict[int, str], d
         rel = None
         if n.score is not None and par is not None and par.score:
             rel = sign * (n.score - par.score) / abs(par.score)
-        rec.attempts.append(Attempt(n.id, _outcome(n), causes.get(n.id), n.score, rel))
+        out = _outcome(n)
+        if out == "no_gain" and n.kind == "draft" and rel is not None and rel > 0:
+            out = "started"      # a new direction above the baseline but below the best: neither win nor failure
+        rec.attempts.append(Attempt(n.id, out, causes.get(n.id), n.score, rel))
         if n.score is not None and n.eval_status == "ok" and (
                 rec.best_score is None or sign * (n.score - rec.best_score) > 0):
             rec.best_score = n.score
@@ -108,17 +115,24 @@ def build(nodes: list[Node], families: dict[int, str], causes: dict[int, str], d
     return led
 
 
+def _since_last_improvement(att: list[Attempt]) -> list[Attempt]:
+    last = max((i for i, a in enumerate(att) if a.outcome == "improved"), default=-1)
+    return att[last + 1:]
+
+
 def _status(rec: FamilyRecord) -> str:
     att = rec.attempts
-    no_gain = [a for a in att if a.outcome == "no_gain"]
-    e = sum(a.cause == "E_idea_failure" for a in no_gain)
+    # idea failures only count after the family's last improvement: a family that won again is not closed by
+    # failures that happened before it won
+    e = sum(a.cause == "E_idea_failure" for a in _since_last_improvement(att) if a.outcome == "no_gain")
+    measured = sum(a.outcome == "no_gain" for a in att)   # crashes / no-change say nothing about the idea
     if not rec.n_improved and any(a.outcome == "out_of_scope" for a in att):
         return "off_hypothesis"
-    if e >= 2 or (len(att) >= MAX_FRUITLESS and rec.n_improved == 0):
+    if e >= 2 or (measured >= MAX_FRUITLESS and rec.n_improved == 0):
         return "closed"
     if rec.n_improved:
         tail = att[-SATURATION_RUN:]
-        if len(tail) == SATURATION_RUN and all(a.outcome in ("no_gain", "no_change", "out_of_scope") for a in tail):
+        if len(tail) == SATURATION_RUN and all(a.outcome in ("no_gain", "no_change", "out_of_scope", "started") for a in tail):
             return "saturated"
         return "promising"
     if att and all(a.outcome == "impl_failure" or (a.outcome == "no_gain" and a.cause in IMPL_CAUSES) for a in att):

@@ -309,7 +309,10 @@ class Controller:
         causes = {}
         for l in self.lessons.all():
             if l.get("node") is not None and l.get("cause") and l.get("origin_tree", self.cfg.tree_id) == self.cfg.tree_id:
-                causes.setdefault(l["node"], l["cause"])
+                cause = l["cause"]
+                if cause == "E_idea_failure" and l.get("type") != "solution_neg":
+                    cause = "E_scoped"   # scoped to this implementation (impl_note) or within noise: not a verdict
+                causes.setdefault(l["node"], cause)
         return fledger.build(self.state.nodes(), self._families(), causes, self.spec.score.direction)
 
     def _plateau_reason(self, parent: Node) -> str:
@@ -517,6 +520,7 @@ class Controller:
             except Exception as e:
                 self.log(f"wake failed: {e}")
 
+    REVIVAL_P = 0.05          # share of drafts that re-open a closed/saturated family (revival probe)
     DRIFT_N = 3
 
     def _drift_check(self) -> None:
@@ -848,15 +852,31 @@ class Controller:
             note = (roles.escalate_text(escalate if isinstance(escalate, dict) else None)
                     if escalate is not None else self._plateau_note(parent))
             return roles.improve_directive(f"node #{parent.id}", stats, note, ledger_text=led_text)
-        fam = policy.choose_family(stats, random.Random(self.cfg.seed * 7919 + node.id))
+        rng = random.Random(self.cfg.seed * 7919 + node.id)
+        led = self.ledger() if self.cfg.family_ledger else {}
+        blocked = {f: r for f, r in led.items() if r.status in fledger.BLOCKING}
+        # Thompson over the families the ledger does not block; a blocked family is never at probability 0:
+        # REVIVAL_P of the drafts re-open one with a structurally different implementation (DESIGN §5.5.11 (7))
+        fam = policy.choose_family({f: st for f, st in stats.items() if f not in blocked}, rng)
+        revival = None
+        if blocked and rng.random() < self.REVIVAL_P:
+            revival = rng.choice(sorted(blocked))
+            fam = revival
+        self._revival = revival
         sib = self._sibling_families()
         taken = sorted(set().union(*sib.values())) if sib else []
         first_draft = not any(n.kind == "draft" and n.id != node.id for n in self.state.nodes())
         if taken and (first_draft or getattr(self, "_diverge", False) or fam in taken):
-            fam = None   # must open a direction no parallel tree is exploring
+            fam = revival = self._revival = None   # must open a direction no parallel tree is exploring
         self._diverge = False
-        self.state.event("draft_family", node=node.id, family=fam, stats=stats, sibling_families=taken)
+        self.state.event("draft_family", node=node.id, family=fam, stats=stats, sibling_families=taken,
+                         revival=bool(revival))
         d = roles.draft_directive(fam, stats)
+        if revival:
+            rec = blocked[revival]
+            d += (f" REVIVAL PROBE: the ledger marks '{revival}' {rec.status.upper()} ({rec.reason()}). Earlier "
+                  "attempts may have failed for reasons that no longer hold: try ONE structurally different "
+                  "implementation of this direction (not a variant of the earlier ones), and say what is different.")
         if led_text is not None:
             d += roles.ledger_block(led_text)
         if taken:
@@ -889,7 +909,7 @@ class Controller:
         plateau = self._plateau_reason(parent) if (self.cfg.escalate_on_plateau and action == "improve") else ""
         findings = self.findings_for(parent, node, wt, plateau=plateau)
         # 2. plan
-        directive = self.directive(parent, action, node, escalate=findings.get("floor") if plateau else None)
+        directive = self.directive(parent, action, node, escalate=(findings.get("floor") or True) if plateau else None)
         lq = json.dumps(findings)[:3000]
         notes = report.read_control(self.dir).get("notes") or []
         if notes:
@@ -924,7 +944,7 @@ class Controller:
                                                          directive=directive) + note)
             if pr2.ok:
                 plan = pr2.output
-        if self.cfg.family_ledger and action != "lesson_test":
+        if self.cfg.family_ledger and action != "lesson_test" and not (action == "draft" and getattr(self, "_revival", None)):
             plan = self._reconsider_blocked(plan, node, findings, lq, sol_types, parent, wt, directive)
         node.plan = json.dumps(plan)
         (nd / "plan.json").write_text(json.dumps(plan, indent=2))
@@ -1000,6 +1020,7 @@ class Controller:
         beat_parent, gain, thr = improvement(self.spec, parent, node) if ok else (False, 0.0, 0.0)
         best = self.state.best()
         beat_best, gain_b, thr_b = improvement(self.spec, best, node) if ok else (False, 0.0, 0.0)
+        beat_best0 = beat_best
         confirm_note = ""
         confirm_rejected = False
         cm = self.confirm_mode()
@@ -1041,7 +1062,11 @@ class Controller:
             if improvement(self.spec, ob, node)[0] and not (confirm_note and "rejected" in confirm_note):
                 self.state.set_open_best(node)
         progress = beat_parent
-        if h is not None and ok and beat_parent:
+        if node.kind == "draft" and parent.id != best.id and not beat_best0:
+            # a new direction started from the baseline: beating the baseline is not progress (it would reset
+            # stagnation and make a saturated family look promising); its later improvements climb normally
+            progress = False
+        if h is not None and ok and progress:
             # hypothesis runs: a gain counts as progress (stagnation, plateau, family ledger, Thompson odds, lesson
             # tests) only if it depends on the mechanism; otherwise it lives on the open board only
             if attr_ran:

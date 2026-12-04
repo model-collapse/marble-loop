@@ -405,6 +405,16 @@ Ideas often fail early because they target something that isn't the bottleneck y
 the current global best node. Candidates are ranked by:
 the Planner's original expected gain × how much the context has drifted × time since closing.
 A revival that succeeds reopens the idea everywhere and is logged as a **false negative**.
+*Implemented (2026-12-04, learning-loop review), simpler than the above:* drafts' Thompson family choice skips
+families the ledger marks SATURATED/CLOSED, and `REVIVAL_P` (5 %) of drafts instead re-open one of them with a
+REVIVAL PROBE directive (one structurally different implementation; the blocked-family re-plan is skipped for
+it). A revival that wins reopens the family by itself: idea failures only close a family when they come after
+its last improvement. Ledger rules fixed with it: only evaluated no-gain attempts count towards
+`MAX_FRUITLESS` (crashes never close a family), cause E counts only when the reflection became a shared
+idea-failure lesson (not when G6 scoped it to one implementation or the gain was within noise), a draft from
+the baseline is progress only if it beats the best (outcome `started` otherwise, neither win nor failure), and
+ESCALATE stays in the planner directive when the plateau analyst returns no `floor`. Not implemented: the
+context-drift ranking and the cross-tree "false negative" log.
 
 **(8) Prompt framing and justified overrides.** Negatives are shown with their cause, scope and
 attempt count, plus a generated "would need to be true for this to work" line (e.g. *"helps only once
