@@ -37,6 +37,7 @@ FIELDS = ["id", "type", "status", "title", "claim", "applies_when", "scope", "ca
           "created_iter", "ttl_iters", "created", "raw", "exposed_to"]
 SHOWN = ("unverified", "confirmed", "active")
 MAX_TEXT = 400
+MAX_TEST_ATTEMPTS = 2        # per tree: lesson tests started without a verdict (no change, crash, entangled revert)
 CITATION_WEIGHT = 0.25
 TEST_WEIGHT = 1.0
 DEFAULT_TTL = 40
@@ -190,7 +191,9 @@ class LessonStore:
                 if (old["type"] == ltype and is_out_of_scope(old) == out_of_scope
                         and jaccard(f"{ot} {oc}", f"{title} {claim}") >= 0.6 and jaccard(ot, title) >= 0.5):
                     old["occurrences"] = (old["occurrences"] or 1) + 1
-                    if abs(gain) > abs(old["gain"] or 0.0):           # keep the stronger evidence
+                    same_tree = (old.get("origin_tree") or "t0") == self.tree
+                    if same_tree and abs(gain) > abs(old["gain"] or 0.0):   # keep the stronger evidence (own tree:
+                        # node ids are per tree, so another tree's node must never replace the lesson's node)
                         old.update(gain=gain, node=node, parent=parent, raw=json.dumps(out))
                     self._save(old)
                     self._emit("lesson_merged", id=old["id"], node=node)
@@ -272,7 +275,7 @@ class LessonStore:
             self._save(l)
             self._emit("lesson_cited", id=l["id"], node=node, helped=helped, status=l["status"])
 
-    def record_test(self, lid: str, *, helped: bool, node: int) -> dict | None:
+    def record_test(self, lid: str, *, helped: bool, node: int, method: str = "apply") -> dict | None:
         l = self.get(lid)
         if not l:
             return None
@@ -283,7 +286,7 @@ class LessonStore:
             l["trust_b"] += TEST_WEIGHT
         self._update_status(l)
         self._save(l)
-        self._emit("lesson_tested", id=lid, node=node, helped=helped, status=l["status"])
+        self._emit("lesson_tested", id=lid, node=node, helped=helped, status=l["status"], method=method)
         return l
 
     def expire(self, iteration: int) -> list[str]:
@@ -298,14 +301,36 @@ class LessonStore:
         return gone
 
     # ------------------------------------------------------------------ lesson tests
-    def test_candidate(self, exclude_nodes: set[int]) -> dict | None:
+    @staticmethod
+    def _testable(l: dict) -> bool:
+        return l["type"] == "solution_pos" and not l["tests"] and not is_out_of_scope(l)
+
+    def revert_candidate(self, lineage: set[int], adopted: dict[str, int], exclude_ids: set[str] = frozenset()
+                         ) -> tuple[dict, int] | None:
+        """A lesson whose change is already in the best (`apply` tests cannot measure it there): test it by
+        reverting that change on the best (leave-one-out). Own lessons: the lesson's node is in the best's
+        lineage. Foreign lessons: a node in the lineage cited (adopted) it and improved (`adopted`: id -> node).
+        Returns (lesson, node whose change to revert)."""
+        cands = []
+        for l in self.all(("unverified",)):
+            if not self._testable(l) or l["id"] in exclude_ids:
+                continue
+            if self._own(l) and l["node"] in lineage:
+                cands.append((l, l["node"]))
+            elif l["id"] in adopted:
+                cands.append((l, adopted[l["id"]]))
+        if not cands:
+            return None
+        return max(cands, key=lambda c: (abs(c[0]["gain"] or 0.0) * (1 + (c[0]["citations"] or 0)), c[0]["created"]))
+
+    def test_candidate(self, exclude_nodes: set[int], exclude_ids: set[str] = frozenset()) -> dict | None:
         """Most valuable unverified positive lesson to test in this tree.
 
         Own lessons whose change is not already in the best's lineage, and foreign lessons this tree is the
         canary for (a lesson test in another tree is the strongest evidence a lesson transfers)."""
         cands = []
         for l in self.all(("unverified",)):
-            if l["type"] != "solution_pos" or l["tests"] or is_out_of_scope(l):
+            if not self._testable(l) or l["id"] in exclude_ids:
                 continue      # out-of-scope lessons are never tested: they cannot help the hypothesis
             if self._own(l) and l["node"] not in exclude_nodes:
                 cands.append(l)

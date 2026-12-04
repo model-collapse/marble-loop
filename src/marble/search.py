@@ -18,6 +18,7 @@ import importlib
 import json
 import os
 import shutil
+import tempfile
 import threading
 import time
 from dataclasses import asdict
@@ -715,20 +716,30 @@ class Controller:
         if getattr(self, "_force_draft", False):
             self._force_draft = False
             return self.state.nodes()[0], "draft"
+        # lesson tests come before the diversity check: a tree that adopted shared lessons must still test them
+        done = sum(1 for n in self.state.nodes() if n.kind != "root" and n.finished)
+        every = self.cfg.lesson_test_every
+        if self.cfg.lessons and every and done and done % every == every - 1:
+            best = self.state.best()
+            lineage = self._lineage(best)
+            adopted = self._adopted_lessons(lineage)
+            spent = self._spent_lessons()
+            cand = self.lessons.test_candidate(exclude_nodes=lineage, exclude_ids=set(adopted) | spent)
+            if cand is not None:
+                self._lesson_test = cand
+                return best, "lesson_test"
+            # revert tests only once the best has moved past the lesson's node: reverting the best's own change
+            # would just repeat the measurement that created the lesson; on later code it is new evidence
+            older = lineage - {best.id}
+            rc = self.lessons.revert_candidate(older, {k: v for k, v in adopted.items() if v != best.id}, spent)
+            if rc is not None:       # the change is already in the best: measure it by taking it out (no agent)
+                self._revert_test(best, *rc)
         if self._diversity_check():
             self._diverge = True
             self.incidents.add(insp.Incident("diversity", None, f"tree {self.cfg.tree_id}: last 3 candidates only "
                                              "repeat approach families of an older tree; drafting a new family",
                                              action="explore"))
             return self.state.nodes()[0], "draft"
-        done = sum(1 for n in self.state.nodes() if n.kind != "root" and n.finished)
-        every = self.cfg.lesson_test_every
-        if self.cfg.lessons and every and done and done % every == every - 1:
-            best = self.state.best()
-            cand = self.lessons.test_candidate(exclude_nodes=self._lineage(best))
-            if cand is not None:
-                self._lesson_test = cand
-                return best, "lesson_test"
         if self.cfg.search == "greedy":
             return self.state.best(), "improve"
         if self.cfg.search == "exploit":
@@ -752,6 +763,55 @@ class Controller:
             return {}
         from .campaign import other_tree_families
         return other_tree_families(Path(self.cfg.campaign_dir), self.cfg.tree_id)
+
+    def _adopted_lessons(self, lineage: set[int]) -> dict[str, int]:
+        """Lessons cited by an improving node in the best's lineage: already applied there (lesson id -> node)."""
+        out: dict[str, int] = {}
+        for e in self.state.events():
+            if e.get("type") == "lesson_cited" and e.get("helped") and e.get("node") in lineage:
+                out.setdefault(e["id"], e["node"])
+        return out
+
+    def _spent_lessons(self) -> set[str]:
+        """Lessons this tree already tried to test MAX_TEST_ATTEMPTS times without a verdict (counted per tree:
+        another tree, e.g. the canary, keeps its own attempts)."""
+        from .lessons import MAX_TEST_ATTEMPTS
+        n: dict[str, int] = {}
+        for e in self.state.events():
+            if e.get("type") in ("lesson_test", "lesson_test_skipped") and e.get("lesson"):
+                n[e["lesson"]] = n.get(e["lesson"], 0) + 1
+        return {k for k, v in n.items() if v >= MAX_TEST_ATTEMPTS}
+
+    def _revert_test(self, best: Node, lesson: dict, node_id: int) -> None:
+        """Leave-one-out lesson test: the best with node `node_id`'s change reverted, evaluated like a candidate.
+        helped = the best beats its reverted twin significantly (the change matters here)."""
+        from .ablate import _apply
+        lid = lesson["id"]
+        n = self.state.get(node_id)
+        par = self.state.get(n.parent) if n and n.parent is not None else None
+        if not (n and par and n.sha and par.sha and best.sha) or n.sha == par.sha:
+            self.state.event("lesson_test_skipped", lesson=lid, node=node_id, reason="no change to revert")
+            return
+        tmp = Path(tempfile.mkdtemp(prefix="marble-revert-"))
+        try:
+            cand = self.ws.export(best.sha, tmp / "cand")
+            err = _apply(cand, self.ws.git("diff", "--no-color", "--binary", par.sha, n.sha), reverse=True)
+            if err:
+                self.state.event("lesson_test_skipped", lesson=lid, node=node_id, reason=f"entangled: {err[:200]}")
+                self.log(f"    lesson revert test {lid}: change of #{node_id} no longer reverts cleanly; skipped")
+                return
+            st = self.evaluate(best, cand, mode=self.cfg.eval_mode, tag=f"revert-{lid}", record=False).stats()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        if st["status"] != "ok" or st["score_mean"] is None:
+            self.state.event("lesson_test_skipped", lesson=lid, node=node_id, reason=f"revert eval {st['status']}")
+            return
+        twin = Node(id=-1, parent=None, sha=None, kind="ref", score=st["score_mean"],
+                    score_rel_std=st.get("score_rel_std"))
+        helped, gain, thr = improvement(self.spec, twin, best)
+        t = self.lessons.record_test(lid, helped=bool(helped), node=best.id, method="revert")
+        self.log(f"    lesson revert test {lid} (#{node_id} taken out of best #{best.id}): best {gain:+.2%} vs reverted "
+                 f"(threshold {thr:.2%}) → {'helped' if helped else 'did not help'} → {t['status']}")
 
     def _diversity_check(self) -> bool:
         """True if this tree's recent work only repeats families of an older tree (force a new family)."""
@@ -849,7 +909,7 @@ class Controller:
             if not pr.ok:
                 return self._abort(node, f"planner failed twice: {pr.error}")
         plan = pr.output
-        similar = self._similar_plan(plan, exclude=node.id)
+        similar = self._similar_plan(plan, exclude=node.id) if action != "lesson_test" else None
         if similar is not None:
             sim_node, sim = similar
             self.incidents.add(insp.Incident("repeated_idea", node.id, f"plan {sim:.0%} similar to node #{sim_node.id} "
@@ -941,6 +1001,7 @@ class Controller:
         best = self.state.best()
         beat_best, gain_b, thr_b = improvement(self.spec, best, node) if ok else (False, 0.0, 0.0)
         confirm_note = ""
+        confirm_rejected = False
         cm = self.confirm_mode()
         if beat_best and cm:
             # Quick mode can over- or under-state a gain (problem subset, fewer trials): re-check before
@@ -960,6 +1021,7 @@ class Controller:
                 confirm_note = f"; {cm}: {node.full_score:.6g} ({gain_full:+.2%})"
                 if not ok_full:
                     beat_best = False
+                    confirm_rejected = True
                     confirm_note += f" below threshold {thr_full:.2%} → not a new best"
         h = self.spec.hypothesis
         attr_ran = False
@@ -1009,8 +1071,12 @@ class Controller:
         self.state.event("verdict", node=node.id, improved=is_imp, gain=gain, threshold=thr, verdict=verdict)
         # 6. lessons: citations, lesson test outcome, inspection lessons, reflection, expiry
         unknown = h is not None and attr_ran and node.attributed is None
+        if confirm_rejected:
+            progress = False        # the full-mode re-check rejected the quick-mode gain: no evidence for a lesson
         helped = bool(progress) if ok and not unknown else None
-        self.lessons.record_citations(plan.get("cites") or [], helped=helped, node=node.id)
+        tested = self._lesson_test["id"] if action == "lesson_test" and self._lesson_test else None
+        cites = [c for c in (plan.get("cites") or []) if str(c).strip() != tested]   # the test is its evidence
+        self.lessons.record_citations(cites, helped=helped, node=node.id)
         if action == "lesson_test" and self._lesson_test and helped is not None:
             t = self.lessons.record_test(self._lesson_test["id"], helped=helped, node=node.id)
             self.log(f"    lesson test {self._lesson_test['id']}: {'helped' if helped else 'did not help'} → {t['status']}")

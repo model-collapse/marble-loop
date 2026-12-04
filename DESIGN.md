@@ -271,6 +271,20 @@ can therefore cost at most one extra tree a few evals.
 - **What:** take another tree's current best node, apply *only* the lesson's change (the Implementer
   is limited to that single change), evaluate with the calibrated repeats, and compare against the
   same node (paired comparison).
+- **Revert tests (implemented 2026-12-04, learning-loop review).** When the lesson's change is already in the
+  best (own lessons of a greedy tree, whose nodes are the best's lineage; foreign lessons a lineage node cited
+  and improved with), an apply test would change nothing. The controller then reverts that node's diff on the
+  best (leave-one-out, no agent, no node) and evaluates it: helped = the best beats its reverted twin by the
+  usual threshold. Only once the best has moved past the lesson's node: reverting the best's own change would
+  just repeat the measurement that created the lesson. A diff that no longer reverts (later changes build on
+  it) is skipped as entangled. Attempts are counted per tree (from the tree's own events); after
+  `MAX_TEST_ATTEMPTS` (2) without a verdict this tree stops picking the lesson, while another tree (the
+  canary) keeps its own attempts. Apply tests skip the repeated-idea check (the plan is dictated by the lesson), the tested
+  lesson's own citation does not add citation weight, and a gain rejected by the confirm eval is no evidence.
+  The lesson-test slot comes before the diversity check, so adopting shared lessons cannot starve their tests.
+  A G4 merge from another tree adds an occurrence but never replaces the lesson's node/gain (node ids are per
+  tree). Not implemented: `lesson_test_budget` (the cadence is `lesson_test_every`), the citation-honesty check
+  below, and carrying lessons across runs (lessons live in one run's or one campaign's pool).
 - **Which lessons:** ranked by value of information = claimed |delta| × uncertainty × number of
   trees whose `applies_when` fits. Most-cited lessons come first.
 - **Budget:** ≤ 10% of eval slots (`lesson_test_budget`), using idle slots first.
