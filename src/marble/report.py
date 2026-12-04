@@ -204,6 +204,30 @@ def hypothesis_section(cfg, nodes, ev, best, score_key, run_dir: Path | None = N
     return L + [""]
 
 
+def lesson_counters(lessons: list[dict], ev: list[dict]) -> str:
+    """One line of learning-loop health (DESIGN.md §5.5.8): admission gates, lesson tests, outcomes."""
+    from collections import Counter
+    rej = Counter(l.get("cause") for l in lessons if l["status"] == "rejected")
+    shown = [l for l in lessons if l["status"] not in ("rejected", "observation")]
+    tested = [e for e in ev if e["type"] == "lesson_tested"]
+    meth = Counter(e.get("method", "apply") for e in tested)
+    st = Counter(l["status"] for l in shown)
+    confirmed_once = {e["id"] for e in tested if e.get("status") == "confirmed"}
+    false_conf = sum(1 for l in lessons if l["status"] == "refuted" and l["id"] in confirmed_once)
+    parts = [f"admitted {len(shown)}",
+             "rejected " + (", ".join(f"{g} {n}" for g, n in sorted(rej.items(), key=lambda x: str(x[0]))) or "0"),
+             f"merged (G4) {sum(1 for e in ev if e['type'] == 'lesson_merged')}",
+             f"within noise (G3) {sum(1 for l in lessons if l['status'] == 'observation')}",
+             f"tests {len(tested)} ({', '.join(f'{m} {n}' for m, n in sorted(meth.items())) or 'none'}; "
+             f"helped {sum(1 for e in tested if e.get('helped'))})",
+             f"skipped tests {sum(1 for e in ev if e['type'] == 'lesson_test_skipped')}",
+             f"confirmed {st.get('confirmed', 0)}, refuted {st.get('refuted', 0)}, unverified {st.get('unverified', 0)}",
+             f"false confirms {false_conf}"]
+    if any(e["type"] == "lesson_sharing_killed" for e in ev):
+        parts.append("KILL SWITCH: sharing reduced to debug lessons")
+    return "Learning loop: " + " · ".join(parts)
+
+
 def build_report(run_dir: Path, score_key: str | None = None, stop: str | None = None) -> str:
     run_dir = Path(run_dir).resolve()
     st = RunState(run_dir)
@@ -260,9 +284,10 @@ def build_report(run_dir: Path, score_key: str | None = None, stop: str | None =
     if best.id != root.id and (run_dir / "best.patch").exists():
         L += ["", "Best change vs baseline: `best.patch`"]
     # lessons
-    ls = [l for l in lessons.all() if l["status"] != "observation"]
+    all_l = lessons.all()
+    ls = [l for l in all_l if l["status"] != "observation"]
     if ls:
-        L += ["", "## Lessons", "", "| id | type | status | trust | node | title |", "|---|---|---|---|---|---|"]
+        L += ["", "## Lessons", "", lesson_counters(all_l, ev), "", "| id | type | status | trust | node | title |", "|---|---|---|---|---|---|"]
         for l in ls:
             p = l["trust_a"] / (l["trust_a"] + l["trust_b"])
             L.append(f"| {l['id']} | {l['type']} | {l['status']} | {p:.2f} | {l['node']} | {str(l['title'])[:100].replace('|', '/')} |")

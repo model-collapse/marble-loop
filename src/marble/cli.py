@@ -804,7 +804,11 @@ def cmd_run_status(args) -> int:
     from .inspector import IncidentLog
 
     incs = IncidentLog(Path(args.run)).all()
-    print(f"cost ${st.total_cost():.2f} / ${cfg.budget_usd:.2f}   nodes {len(nodes)}   lessons {len(st.lessons())}"
+    from .lessons import open_store
+    pool = [l for l in open_store(Path(args.run)).all() if l["status"] not in ("rejected", "observation")]
+    own = [l for l in pool if (l.get("origin_tree") or "t0") == getattr(cfg, "tree_id", "t0")]
+    nl = f"{len(own)}" + (f" (shared pool {len(pool)})" if getattr(cfg, "lesson_db", None) else "")
+    print(f"cost ${st.total_cost():.2f} / ${cfg.budget_usd:.2f}   nodes {len(nodes)}   lessons {nl}"
           f"   incidents {len(incs)}")
     if best:
         print(f"best: node #{best.id} score {best.score if best.score is None else format(best.score, '.6g')}")

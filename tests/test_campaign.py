@@ -99,3 +99,7 @@ def test_campaign_two_trees_end_to_end(tmp_path):
     assert (out / "report.md").exists() and "Shared lesson pool" in (out / "report.md").read_text()
     cfg1 = json.loads((out / "trees" / "t1" / "config.json").read_text())
     assert cfg1["tree_id"] == "t1" and cfg1["lesson_db"].endswith("lessons.sqlite") and cfg1["budget_usd"] == 1.0
+    # `run status` of a campaign tree reads the shared pool (it used to read the tree's own, empty, table)
+    r = subprocess.run([PY, "-m", "marble.cli", "run", "status", str(out / "trees" / "t0")], env=env,
+                       capture_output=True, text=True, timeout=60, cwd=str(ROOT))
+    assert f"lessons {s['lessons']['by_tree']['t0']} (shared pool" in r.stdout, r.stdout + r.stderr

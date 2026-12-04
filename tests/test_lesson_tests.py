@@ -88,6 +88,8 @@ def test_a_greedy_tree_tests_its_own_lessons_by_reverting_them(tmp_path, launche
     lesson = ctl.lessons.get(t[0]["id"])
     assert lesson["node"] == 2 and lesson["tests"] == 1
     assert all(n.kind != "lesson_test" for n in ctl.state.nodes()), "a revert test costs no agent and no node"
+    rep = (ctl.dir / "report.md").read_text()
+    assert "Learning loop: admitted" in rep and "tests 1 (revert 1; helped 1)" in rep and "confirmed 1" in rep
 
 
 def test_an_entangled_revert_gives_up_after_the_attempt_cap(tmp_path, launcher, monkeypatch):
